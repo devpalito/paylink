@@ -222,6 +222,8 @@ export default function App(){
   }
   async function startCryptoCheckout(order,providerId){
     if(!providerId){setError('Select a payment provider first.');return;}
+    const orderId = (order && order.id) || routeOrderId;
+    if(!orderId){setError('Payment link not found. Please reopen the link.');return;}
     setBusy(true);setError('');
     try{
       const prov=cryptoProviders.find(p=>p.id===providerId);
@@ -238,18 +240,18 @@ export default function App(){
         const match=fresh.find(p=>p.name===prov.name || (p.wallet_address && p.wallet_address===prov.wallet_address));
         if(match){ useId=match.id; current=match; }
       }
-      let r=await fetch(`${API}/api/public/orders/${order.id}/crypto/${encodeURIComponent(useId)}/checkout`,{method:'POST'});
+      let r=await fetch(`${API}/api/public/orders/${encodeURIComponent(orderId)}/crypto/${encodeURIComponent(useId)}/checkout`,{method:'POST'});
       let d=await r.json().catch(()=>({}));
       if(!r.ok && r.status===404 && current){
         // Retry via body route with provider name so stale ids still resolve.
-        r=await fetch(`${API}/api/public/orders/${order.id}/crypto-checkout`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({providerId:useId,providerName:current.name})});
+        r=await fetch(`${API}/api/public/orders/${encodeURIComponent(orderId)}/crypto-checkout`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({providerId:useId,providerName:current.name})});
         d=await r.json().catch(()=>({}));
       }
       if(!r.ok) throw new Error(d.error||'Unable to open crypto checkout.');
       const wallet=d.receivingWallet||current?.wallet_address||'';
       const network=d.network||current?.network||'';
       const logo=d.logoUrl||current?.logo_url||'';
-      window.location.assign(`/checkout/${order.id}?provider=${encodeURIComponent(d.provider)}&url=${encodeURIComponent(d.checkoutUrl)}&ref=${encodeURIComponent(d.reference)}&wallet=${encodeURIComponent(wallet)}&network=${encodeURIComponent(network)}&logo=${encodeURIComponent(logo)}`);
+      window.location.assign(`/checkout/${encodeURIComponent(orderId)}?provider=${encodeURIComponent(d.provider)}&url=${encodeURIComponent(d.checkoutUrl)}&ref=${encodeURIComponent(d.reference)}&wallet=${encodeURIComponent(wallet)}&network=${encodeURIComponent(network)}&logo=${encodeURIComponent(logo)}`);
     }catch(e){setError(e.message);setBusy(false)}
   }
   async function openPublicOrder(id){
