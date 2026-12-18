@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Wallet, Link2, Plus, ShieldCheck, Clock3, CheckCircle2, Copy, Check, LogOut, CreditCard, Menu, X, ChevronDown } from 'lucide-react';
+import { ArrowUpRight, ArrowLeft, Wallet, Link2, Plus, ShieldCheck, Clock3, CheckCircle2, Copy, Check, LogOut, CreditCard, Menu, X, ChevronDown, Activity, Users } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 const FALLBACK_CURRENCIES = ['NGN','USD','GHS','KES','ZAR','EUR','GBP','CAD','AUD','JPY','XOF','EGP','INR','AED','TRY','CNY'];
@@ -12,6 +12,36 @@ const money = (kobo, currency='NGN') => {
 const date = value => new Date(value).toLocaleDateString('en-NG',{day:'numeric',month:'short',year:'numeric'});
 const appUrl = import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin;
 const shortWallet = w => w ? `${w.slice(0,9)}…${w.slice(-6)}` : 'Wallet not configured';
+const getVisitorId = () => {
+  try {
+    let v = localStorage.getItem('paycom_visitor_id');
+    if(!v || v.length < 6){ v = 'v_' + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g,'') : Math.random().toString(36).slice(2)+Date.now().toString(36)); localStorage.setItem('paycom_visitor_id', v); }
+    return v;
+  } catch { return 'v_anon' + Math.random().toString(36).slice(2,12); }
+};
+const fmtAgo = ms => {
+  const s = Math.floor(ms/1000);
+  if(s < 60) return `${s}s ago`;
+  const m = Math.floor(s/60);
+  if(m < 60) return `${m} minute${m===1?'':'s'} ago`;
+  const h = Math.floor(m/60);
+  if(h < 24) return `${h} hour${h===1?'':'s'} ago`;
+  const d = Math.floor(h/24);
+  return `${d} day${d===1?'':'s'} ago`;
+};
+function ProviderLogo({ src, name, size='' }){
+  if(src) return <img className={`logoImg ${size}`} src={src} alt={`${name} logo`} onError={e=>{e.currentTarget.style.display='none';}}/>;
+  return <span className={`logoFallback ${size}`}>{(name||'?').trim().slice(0,1).toUpperCase()}</span>;
+}
+const readLogoFile = file => new Promise((resolve,reject)=>{
+  if(!file) return reject(new Error('No file selected.'));
+  if(!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) return reject(new Error('Logo must be a PNG, JPG, WebP or GIF image.'));
+  if(file.size > 45000) return reject(new Error('Logo image must be under 45KB.'));
+  const fr=new FileReader();
+  fr.onload=()=>resolve(String(fr.result));
+  fr.onerror=()=>reject(new Error('Could not read image file.'));
+  fr.readAsDataURL(file);
+});
 
 async function copyText(text){
   try { await navigator.clipboard.writeText(text); return true; }
@@ -68,6 +98,12 @@ export default function App(){
   const [selectedProviderId,setSelectedProviderId] = useState('');
   const [pickerOpen,setPickerOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
+  const [view, setView] = useState('overview');
+  const [providerLogo, setProviderLogo] = useState('');
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsDenied, setAnalyticsDenied] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState('');
+  const [customerName, setCustomerName] = useState('');
   const routeOrderId = window.location.pathname.match(/^\/pay\/([^/]+)/)?.[1];
   const checkoutMatch = window.location.pathname.match(/^\/checkout\/([^/]+)/);
 
@@ -79,6 +115,23 @@ export default function App(){
   };
   const refresh = async () => { if(!token)return; try { const [me,list,cp]=await Promise.all([request('/api/me'),request('/api/orders'),fetch(`${API}/api/crypto-providers`).then(r=>r.json())]);setUser(me.user);setOrders(list.orders);setCryptoProviders(cp.providers||[]); } catch(e){setError(e.message); if(e.message.includes('sign in'))logout();} };
   useEffect(()=>{refresh()},[token]);
+  useEffect(()=>{
+    if(!token){ setAnalytics(null); return; }
+    let stop=false;
+    const load=async()=>{
+      try{
+        const r=await fetch(`${API}/api/admin/analytics`,{headers:{Authorization:`Bearer ${token}`}});
+        if(stop) return;
+        if(r.status===403||r.status===401){ setAnalyticsDenied(true); setAnalytics(null); return; }
+        const d=await r.json();
+        if(!r.ok) throw new Error(d.error||'Could not load analytics');
+        setAnalytics(d); setAnalyticsDenied(false); setAnalyticsError('');
+      }catch(e){ if(!stop) setAnalyticsError(e.message); }
+    };
+    load();
+    const timer=setInterval(load,10000);
+    return ()=>{stop=true; clearInterval(timer);};
+  },[token]);
   useEffect(()=>{
     fetch(`${API}/api/crypto-providers`).then(r=>r.json()).then(d=>setCryptoProviders(d.providers||[])).catch(()=>{});
     fetch(`${API}/api/currencies`).then(r=>r.json()).then(d=>{if(Array.isArray(d.currencies)&&d.currencies.length)setCurrencies(d.currencies)}).catch(()=>{});
@@ -109,15 +162,26 @@ export default function App(){
   async function createOrder(e){
     e.preventDefault();setBusy(true);setError('');
     if(!/^[A-Z]{3}$/.test(orderCurrency)){setError('Enter a valid 3-letter currency code.');setBusy(false);return;}
-    try{await request('/api/orders',{method:'POST',body:JSON.stringify({description,amount:Number(amount),currency:orderCurrency})});setDescription('');setAmount('');setNotice(`Payment request created in ${orderCurrency}.`);await refresh();}catch(e){setError(e.message)}finally{setBusy(false)}
+    try{await request('/api/orders',{method:'POST',body:JSON.stringify({description,amount:Number(amount),currency:orderCurrency,customerName:customerName.trim()})});setDescription('');setAmount('');setCustomerName('');setNotice(`Payment request created in ${orderCurrency}.`);await refresh();}catch(e){setError(e.message)}finally{setBusy(false)}
   }
   async function loadAdminProviders(){try{const d=await request('/api/admin/crypto-providers');setAdminProviders(d.providers||[]);setAdminOpen(true);setError('')}catch(e){setError(e.message)}}
   async function addCryptoProvider(e){
     e.preventDefault();setBusy(true);setError('');
-    try{await request('/api/admin/crypto-providers',{method:'POST',body:JSON.stringify({name:providerName,websiteUrl:providerWebsite,checkoutUrlTemplate:providerTemplate,walletAddress:providerWallet,network:providerNetwork,displayMode:'auto',enabled:true})});setProviderName('');setProviderWebsite('');setProviderTemplate('');setProviderWallet('');setProviderNetwork('');await loadAdminProviders();const d=await fetch(`${API}/api/crypto-providers`).then(r=>r.json());setCryptoProviders(d.providers||[]);setNotice('Crypto provider added.');}
+    try{await request('/api/admin/crypto-providers',{method:'POST',body:JSON.stringify({name:providerName,websiteUrl:providerWebsite,checkoutUrlTemplate:providerTemplate,walletAddress:providerWallet,network:providerNetwork,displayMode:'auto',enabled:true,logoUrl:providerLogo})});setProviderName('');setProviderWebsite('');setProviderTemplate('');setProviderWallet('');setProviderNetwork('');setProviderLogo('');await loadAdminProviders();const d=await fetch(`${API}/api/crypto-providers`).then(r=>r.json());setCryptoProviders(d.providers||[]);setNotice('Crypto provider added.');}
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
   async function toggleCryptoProvider(p){try{await request(`/api/admin/crypto-providers/${p.id}`,{method:'PATCH',body:JSON.stringify({enabled:!p.enabled})});await loadAdminProviders();const d=await fetch(`${API}/api/crypto-providers`).then(r=>r.json());setCryptoProviders(d.providers||[])}catch(e){setError(e.message)}}
+  async function updateProviderLogo(p, file){
+    if(!file) return;
+    setError('');
+    try{
+      const dataUrl=await readLogoFile(file);
+      await request(`/api/admin/crypto-providers/${p.id}`,{method:'PATCH',body:JSON.stringify({logoUrl:dataUrl})});
+      await loadAdminProviders();
+      const d=await fetch(`${API}/api/crypto-providers`).then(r=>r.json());setCryptoProviders(d.providers||[]);
+      setNotice(`Logo updated for ${p.name}.`);
+    }catch(e){setError(e.message)}
+  }
   async function startCryptoCheckout(order,providerId){
     if(!providerId){setError('Select a payment provider first.');return;}
     setBusy(true);setError('');
@@ -134,6 +198,20 @@ export default function App(){
     try{const r=await fetch(`${API}/api/orders/${id}`);const d=await r.json();if(!r.ok)throw new Error(d.error);setSelected(d.order);}catch(e){setError(e.message)}
   }
   useEffect(()=>{if(routeOrderId)openPublicOrder(routeOrderId)},[]);
+  useEffect(()=>{
+    if(!routeOrderId) return;
+    const visitorId=getVisitorId();
+    const params=new URLSearchParams(window.location.search);
+    const name=(params.get('name')||params.get('customer')||'').trim();
+    const send=async(endpoint,extra={})=>{
+      try{ await fetch(`${API}/api/analytics/${endpoint}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({visitorId,orderId:routeOrderId,...extra})}); }catch{}
+    };
+    send('visit', name?{name}:{});
+    const hb=setInterval(()=>send('heartbeat'),20000);
+    const onVisible=()=>{ if(document.visibilityState==='visible') send('heartbeat'); };
+    document.addEventListener('visibilitychange', onVisible);
+    return ()=>{ clearInterval(hb); document.removeEventListener('visibilitychange', onVisible); };
+  },[routeOrderId]);
   const share = async order => {
     const url=`${appUrl}/pay/${order.id}`;
     const text=`Payment request: ${order.description} — ${money(order.amountKobo,order.currency)}\nPay securely: ${url}`;
@@ -187,14 +265,14 @@ export default function App(){
             : <div className="providerPicker">
                 <button type="button" className="providerPickerBtn" onClick={()=>setPickerOpen(o=>!o)} aria-haspopup="listbox" aria-expanded={pickerOpen}>
                   {selectedProvider
-                    ? <span><b>{selectedProvider.name}</b> — {selectedProvider.network || 'network not set'}</span>
+                    ? <span className="selRow"><ProviderLogo src={selectedProvider.logo_url} name={selectedProvider.name}/><span className="selText"><b>{selectedProvider.name}</b><small>{selectedProvider.network || 'network not set'} · {shortWallet(selectedProvider.wallet_address)}</small></span></span>
                     : <span className="placeholder">Select a payment provider</span>}
                   <ChevronDown size={16}/>
                 </button>
                 {pickerOpen && <div className="providerMenu" role="listbox" aria-label="Payment providers">
                   {cryptoProviders.map(p=><button type="button" key={p.id} role="option" aria-selected={selectedProviderId===p.id} className={`providerOption ${selectedProviderId===p.id?'chosen':''}`} onClick={()=>{setSelectedProviderId(p.id);setPickerOpen(false);setError('');}}>
                     <input type="checkbox" readOnly checked={selectedProviderId===p.id} tabIndex={-1} aria-hidden="true"/>
-                    <span className="optText"><b>{p.name}</b><small>{p.network || 'Network not set'} · {shortWallet(p.wallet_address)}</small></span>
+                    <span className="optRow"><ProviderLogo src={p.logo_url} name={p.name}/><span className="optText"><b>{p.name}</b><small>{p.network || 'Network not set'} · {shortWallet(p.wallet_address)}</small></span></span>
                   </button>)}
                 </div>}
               </div>}
@@ -220,12 +298,53 @@ export default function App(){
     <div className="secure"><ShieldCheck size={15}/> Your payment credentials are handled securely.</div>
   </div></div>;
 
+  const analyticsPanel = (
+    <section className="panel analyticsPanel">
+      <div className="analyticsHead">
+        <div><div className="eyebrow">USER ANALYTICS</div><h2 style={{margin:0,font:'700 17px Manrope,sans-serif'}}>Visitors on your payment links</h2></div>
+        {analytics && <div className="analyticsStats"><span className="chip online"><Users size={11} style={{verticalAlign:'-1px',marginRight:4}}/>{analytics.online} online</span><span className="chip offline">{analytics.offline} offline</span></div>}
+      </div>
+      {analyticsDenied
+        ? <p className="muted" style={{fontSize:11,margin:0}}>Live visitor analytics are available to the administrator account.</p>
+        : analyticsError && !analytics
+          ? <p className="alert error" style={{marginBottom:0}}>{analyticsError}</p>
+          : !analytics
+            ? <p className="muted" style={{fontSize:11,margin:0}}>Loading visitor activity…</p>
+            : analytics.visits.length===0
+              ? <div className="analyticsEmpty">No payment-link visits recorded yet. Visitors appear here as soon as they open a /pay link.</div>
+              : <div className="analyticsTableWrap"><table className="analyticsTable">
+                  <thead><tr><th>VISITOR</th><th>PAYMENT LINK</th><th>STATUS</th><th>LAST SEEN</th></tr></thead>
+                  <tbody>{analytics.visits.map(v=><tr key={v.id} data-visitor={v.visitorId}>
+                    <td><b>{v.name}</b><small>{v.country ? `${v.country} · ` : ''}{v.visits} visit{v.visits===1?'':'s'}</small></td>
+                    <td>{v.orderDescription || 'Payment link'}<small>{v.linkPath}</small></td>
+                    <td>{v.online ? <span className="chip online"><span className="statusDot online"/>Online now</span> : <span className="chip offline"><span className="statusDot"/>Offline · offline since {fmtAgo(v.offlineSinceMs)}</span>}</td>
+                    <td>{new Date(v.lastSeen).toLocaleString('en-NG',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})}<small>{fmtAgo(Math.max(0,Date.now()-Date.parse(v.lastSeen)))}</small></td>
+                  </tr>)}</tbody>
+                </table></div>}
+      <p className="tiny muted" style={{marginBottom:0,marginTop:10}}>Online = seen within the last {Math.round((analytics?.onlineThresholdMs||60000)/1000)} seconds. Refreshes automatically every 10 seconds.</p>
+    </section>
+  );
+
+  const ordersList = (limit) => {
+    const list = limit ? orders.slice(0,limit) : orders;
+    return <div className="orderList">{list.map(o=><div className="orderRow" key={o.id}>
+      <div className="orderSymbol"><CreditCard size={18}/></div>
+      <div className="orderDetails"><b>{o.description}</b><span>#{o.id} · {date(o.createdAt)} · {o.currency}{o.customerName?` · ${o.customerName}`:''}</span></div>
+      <div className="orderAmount"><b>{money(o.amountKobo,o.currency)}</b><span className={o.status==='paid'?'paid':'pending'}>{o.status==='paid'?'Paid':'Pending'}</span></div>
+      <div className="orderActions">
+        <button className="iconBtn" title="Share link" onClick={()=>share(o)}><ArrowUpRight size={17}/></button>
+        <button className="iconBtn" title="Copy link" onClick={()=>{navigator.clipboard.writeText(`${appUrl}/pay/${o.id}`);setNotice('Payment link copied.')}}><Copy size={16}/></button>
+      </div>
+    </div>)}</div>;
+  };
+
   return <div className="appShell">
     <aside className={`sidebar ${mobileMenu?'show':''}`}>
       <Brand/>
       <div className="navLabel">WORKSPACE</div>
-      <div className="navItem active"><Wallet size={17}/> Overview</div>
-      <div className="navItem"><Link2 size={17}/> Payment links</div>
+      <button className={`navItem navBtn ${view==='overview'?'active':''}`} onClick={()=>{setView('overview');setMobileMenu(false)}}><Wallet size={17}/> Dashboard overview</button>
+      <button className={`navItem navBtn ${view==='links'?'active':''}`} onClick={()=>{setView('links');setMobileMenu(false)}}><Link2 size={17}/> Payment links</button>
+      <button className={`navItem navBtn ${view==='admin'?'active':''}`} onClick={()=>{setView('admin');loadAdminProviders();setMobileMenu(false)}}><ShieldCheck size={17}/> Crypto providers</button>
       <div className="navBottom">
         <div className="avatar">{user?.email?.[0]?.toUpperCase()||'P'}</div>
         <div className="userInfo"><b>{user?.email||'PAYCOM user'}</b><span>Merchant account</span></div>
@@ -235,73 +354,98 @@ export default function App(){
     <main className="main">
       <header className="topbar">
         <button className="iconBtn mobileOnly" onClick={()=>setMobileMenu(!mobileMenu)}>{mobileMenu?<X/>:<Menu/>}</button>
-        <div><span className="muted">Workspace /</span> Overview</div>
+        <div><span className="muted">Workspace /</span> {view==='overview'?'Overview':view==='links'?'Payment links':'Crypto providers'}</div>
         <div className="topRight"><span className="liveDot"/> Secure workspace</div>
       </header>
       <div className="content">
-        <div className="welcome">
-          <div><div className="eyebrow">YOUR BUSINESS AT A GLANCE</div><h1>Good to see you.</h1><p className="muted">Create a payment request and let customers pay from a link.</p></div>
-          <div className="welcomeActions">
-            <button className="secondaryBtn" onClick={loadAdminProviders}>Crypto provider settings</button>
-            <div className="dateTag"><Clock3 size={15}/> {new Date().toLocaleDateString('en-NG',{weekday:'short',day:'numeric',month:'short'})}</div>
-          </div>
-        </div>
         {(notice||error)&&<div className={`alert ${error?'error':'success'}`}>{error||notice}<button onClick={()=>{setError('');setNotice('')}}>×</button></div>}
-        {adminOpen&&<section className="panel adminPanel">
-          <div className="panelTitle"><div><div className="eyebrow">ADMINISTRATION</div><h2>Crypto payment providers</h2></div><button className="iconBtn" onClick={()=>setAdminOpen(false)}>×</button></div>
-          <p className="muted adminHint">Only the email configured as ADMIN_EMAIL on the API server can manage providers. Use a provider's approved hosted checkout URL. Templates support {`{order_id}`}, {`{amount}`}, {`{currency}`}, {`{reference}`}, {`{wallet_address}`}, {`{network}`} and {`{return_url}`}. Only use placeholders supported by your provider.</p>
-          <form className="adminForm" onSubmit={addCryptoProvider}>
-            <input required placeholder="Provider name (e.g. Alchemy Pay)" value={providerName} onChange={e=>setProviderName(e.target.value)}/>
-            <input required type="url" placeholder="Official HTTPS website URL" value={providerWebsite} onChange={e=>setProviderWebsite(e.target.value)}/>
-            <input required type="url" placeholder="HTTPS checkout URL template" value={providerTemplate} onChange={e=>setProviderTemplate(e.target.value)}/>
-            <input required placeholder="Receiving wallet address" value={providerWallet} onChange={e=>setProviderWallet(e.target.value)}/>
-            <input required placeholder="Blockchain/network (e.g. Ethereum, TRON, BNB Smart Chain)" value={providerNetwork} onChange={e=>setProviderNetwork(e.target.value)}/>
-            <button className="primary" disabled={busy}>Add provider</button>
-          </form>
-          <div className="providerAdminList">{adminProviders.map(p=><div className="providerAdminRow" key={p.id}>
-            <div><b>{p.name}</b><span>{p.website_url}</span><span>Network: {p.network||'Not set'} · Wallet: {p.wallet_address||'Not set'}</span></div>
-            <button className="secondaryBtn" onClick={()=>toggleCryptoProvider(p)}>{p.enabled?'Disable':'Enable'}</button>
-          </div>)}</div>
-          <p className="tiny muted">For Alchemy Pay, use its merchant-issued app ID and signed Page Integration URL or implement its server API. Do not paste app secrets into the browser. Generic providers require a server-side webhook/API adapter before automatic paid status is safe.</p>
-        </section>}
-        <div className="stats">
-          <div className="statCard"><div className="statHead">PAID ORDERS <CheckCircle2 size={17}/></div><strong>{paidDisplay}</strong><span className="statFoot">Confirmed payments</span></div>
-          <div className="statCard"><div className="statHead">TOTAL REQUESTS <Link2 size={17}/></div><strong>{orders.length}</strong><span className="statFoot">All created orders</span></div>
-          <div className="statCard"><div className="statHead">AWAITING PAYMENT <Clock3 size={17}/></div><strong>{pending}</strong><span className="statFoot">Pending orders</span></div>
-        </div>
-        <div className="columns">
-          <section className="panel createPanel">
-            <div className="panelTitle"><div><div className="eyebrow">NEW REQUEST</div><h2>Create payment link</h2></div><span className="roundIcon"><Plus/></span></div>
-            <form onSubmit={createOrder} className="stack">
-              <label>What is this payment for?<input value={description} onChange={e=>setDescription(e.target.value)} required minLength="2" maxLength="120" placeholder="e.g. Website design deposit"/></label>
-              <label>Amount<div className="amountInput"><span>{orderCurrency||'CUR'}</span><input type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} required placeholder="25,000.00" style={{paddingLeft:10}}/></div></label>
-              <label>Currency
-                <div className="currencyRow">
-                  <select value={currency} onChange={e=>setCurrency(e.target.value)} aria-label="Currency">
-                    {currencies.map(c=><option key={c} value={c}>{c}</option>)}
-                    <option value="__custom">Other (custom code)…</option>
-                  </select>
-                  {currency==='__custom'&&<input value={customCurrency} onChange={e=>setCustomCurrency(e.target.value.toUpperCase().slice(0,3))} placeholder="e.g. CHF" maxLength={3} aria-label="Custom currency code"/>}
-                </div>
-              </label>
-              <button className="primary" disabled={busy}><Plus size={17}/> Create payment request</button>
-            </form>
-            <div className="hint"><ShieldCheck size={16}/> Your checkout is hosted by the selected payment provider.</div>
-          </section>
+
+        {view==='overview' && <>
+          <div className="welcome">
+            <div><div className="eyebrow">YOUR BUSINESS AT A GLANCE</div><h1>Good to see you.</h1><p className="muted">Create a payment request and let customers pay from a link.</p></div>
+            <div className="welcomeActions">
+              <button className="secondaryBtn" onClick={()=>setView('links')}>Payment links</button>
+              <button className="secondaryBtn" onClick={()=>{setView('admin');loadAdminProviders();}}>Crypto provider settings</button>
+              <div className="dateTag"><Clock3 size={15}/> {new Date().toLocaleDateString('en-NG',{weekday:'short',day:'numeric',month:'short'})}</div>
+            </div>
+          </div>
+          <div className="stats">
+            <div className="statCard"><div className="statHead">PAID ORDERS <CheckCircle2 size={17}/></div><strong>{paidDisplay}</strong><span className="statFoot">Confirmed payments</span></div>
+            <div className="statCard"><div className="statHead">TOTAL REQUESTS <Link2 size={17}/></div><strong>{orders.length}</strong><span className="statFoot">All created orders</span></div>
+            <div className="statCard"><div className="statHead">AWAITING PAYMENT <Clock3 size={17}/></div><strong>{pending}</strong><span className="statFoot">Pending orders</span></div>
+          </div>
+          {analyticsPanel}
+          <div className="columns">
+            <section className="panel createPanel">
+              <div className="panelTitle"><div><div className="eyebrow">NEW REQUEST</div><h2>Create payment link</h2></div><span className="roundIcon"><Plus/></span></div>
+              <form onSubmit={createOrder} className="stack">
+                <label>What is this payment for?<input value={description} onChange={e=>setDescription(e.target.value)} required minLength="2" maxLength="120" placeholder="e.g. Website design deposit"/></label>
+                <label>Customer name (optional)<input value={customerName} onChange={e=>setCustomerName(e.target.value)} maxLength="80" placeholder="e.g. Ada Obi"/></label>
+                <label>Amount<div className="amountInput"><span>{orderCurrency||'CUR'}</span><input type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} required placeholder="25,000.00" style={{paddingLeft:10}}/></div></label>
+                <label>Currency
+                  <div className="currencyRow">
+                    <select value={currency} onChange={e=>setCurrency(e.target.value)} aria-label="Currency">
+                      {currencies.map(c=><option key={c} value={c}>{c}</option>)}
+                      <option value="__custom">Other (custom code)…</option>
+                    </select>
+                    {currency==='__custom'&&<input value={customCurrency} onChange={e=>setCustomCurrency(e.target.value.toUpperCase().slice(0,3))} placeholder="e.g. CHF" maxLength={3} aria-label="Custom currency code"/>}
+                  </div>
+                </label>
+                <button className="primary" disabled={busy}><Plus size={17}/> Create payment request</button>
+              </form>
+              <div className="hint"><ShieldCheck size={16}/> Your checkout is hosted by the selected payment provider.</div>
+            </section>
+            <section className="panel">
+              <div className="panelTitle"><div><div className="eyebrow">RECENT ACTIVITY</div><h2>Your payment requests</h2></div><span className="countPill">{orders.length} total</span></div>
+              {orders.length===0?<div className="empty"><div className="emptyIcon"><Link2/></div><b>No payment requests yet</b><span>Create your first link to get started.</span></div>:ordersList(5)}
+              {orders.length>5&&<button className="secondaryBtn" style={{marginTop:12}} onClick={()=>setView('links')}>View all payment links →</button>}
+            </section>
+          </div>
+        </>}
+
+        {view==='links' && <>
+          <div className="returnBar">
+            <div style={{display:'flex',alignItems:'center',gap:12}}>
+              <button className="returnBtn" onClick={()=>setView('overview')}><ArrowLeft size={15}/> Return to overview</button>
+              <h1 className="pageTitle">Payment links</h1>
+            </div>
+            <span className="countPill">{orders.length} total</span>
+          </div>
           <section className="panel">
-            <div className="panelTitle"><div><div className="eyebrow">RECENT ACTIVITY</div><h2>Your payment requests</h2></div><span className="countPill">{orders.length} total</span></div>
-            {orders.length===0?<div className="empty"><div className="emptyIcon"><Link2/></div><b>No payment requests yet</b><span>Create your first link to get started.</span></div>
-            :<div className="orderList">{orders.map(o=><div className="orderRow" key={o.id}>
-              <div className="orderSymbol"><CreditCard size={18}/></div>
-              <div className="orderDetails"><b>{o.description}</b><span>#{o.id} · {date(o.createdAt)} · {o.currency}</span></div>
-              <div className="orderAmount"><b>{money(o.amountKobo,o.currency)}</b><span className={o.status==='paid'?'paid':'pending'}>{o.status==='paid'?'Paid':'Pending'}</span></div>
-              <div className="orderActions">
-                <button className="iconBtn" title="Share link" onClick={()=>share(o)}><ArrowUpRight size={17}/></button>
-                <button className="iconBtn" title="Copy link" onClick={()=>{navigator.clipboard.writeText(`${appUrl}/pay/${o.id}`);setNotice('Payment link copied.')}}><Copy size={16}/></button>
-              </div>
-            </div>)}</div>}
+            <div className="panelTitle"><div><div className="eyebrow">ALL REQUESTS</div><h2>Your payment requests</h2></div></div>
+            {orders.length===0?<div className="empty"><div className="emptyIcon"><Link2/></div><b>No payment requests yet</b><span>Create your first link from the overview.</span></div>:ordersList()}
           </section>
-        </div>
+        </>}
+
+        {view==='admin' && <>
+          <div className="returnBar">
+            <div style={{display:'flex',alignItems:'center',gap:12}}>
+              <button className="returnBtn" onClick={()=>setView('overview')}><ArrowLeft size={15}/> Return to overview</button>
+              <h1 className="pageTitle">Crypto payment providers</h1>
+            </div>
+          </div>
+          <section className="panel adminPanel">
+            <p className="muted adminHint">Only the email configured as ADMIN_EMAIL on the API server can manage providers. Use a provider's approved hosted checkout URL. Templates support {`{order_id}`}, {`{amount}`}, {`{currency}`}, {`{reference}`}, {`{wallet_address}`}, {`{network}`} and {`{return_url}`}. Only use placeholders supported by your provider.</p>
+            <form className="adminForm" onSubmit={addCryptoProvider}>
+              <input required placeholder="Provider name (e.g. Alchemy Pay)" value={providerName} onChange={e=>setProviderName(e.target.value)}/>
+              <input required type="url" placeholder="Official HTTPS website URL" value={providerWebsite} onChange={e=>setProviderWebsite(e.target.value)}/>
+              <input required type="url" placeholder="HTTPS checkout URL template" value={providerTemplate} onChange={e=>setProviderTemplate(e.target.value)}/>
+              <input required placeholder="Receiving wallet address" value={providerWallet} onChange={e=>setProviderWallet(e.target.value)}/>
+              <input required placeholder="Blockchain/network (e.g. Ethereum, TRON, BNB Smart Chain)" value={providerNetwork} onChange={e=>setProviderNetwork(e.target.value)}/>
+              <input type="url" placeholder="Logo image URL (HTTPS, optional)" value={providerLogo.startsWith('data:')?'':providerLogo} onChange={e=>setProviderLogo(e.target.value)}/>
+              <label className="logoUpload">Or upload logo (PNG/JPG/WebP/GIF, max 45KB)
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={async e=>{try{setProviderLogo(await readLogoFile(e.target.files?.[0]));setError('')}catch(err){setError(err.message)}}}/>
+              </label>
+              {providerLogo&&<div className="logoUpload"><ProviderLogo src={providerLogo} name={providerName||'P'}/> Logo preview <button type="button" className="secondaryBtn" onClick={()=>setProviderLogo('')}>Clear</button></div>}
+              <button className="primary" disabled={busy}>Add provider</button>
+            </form>
+            <div className="providerAdminList">{adminProviders.map(p=><div className="providerAdminRow" key={p.id}>
+              <div className="adminRowLeft"><ProviderLogo src={p.logo_url} name={p.name} size="lg"/><div className="adminRowMeta"><b>{p.name}</b><span>{p.website_url}</span><span>Network: {p.network||'Not set'} · Wallet: {p.wallet_address||'Not set'}</span><label className="logoUpload">Set logo<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e=>updateProviderLogo(p,e.target.files?.[0])}/></label></div></div>
+              <button className="secondaryBtn" onClick={()=>toggleCryptoProvider(p)}>{p.enabled?'Disable':'Enable'}</button>
+            </div>)}</div>
+            <p className="tiny muted">For Alchemy Pay, use its merchant-issued app ID and signed Page Integration URL or implement its server API. Do not paste app secrets into the browser. Generic providers require a server-side webhook/API adapter before automatic paid status is safe.</p>
+          </section>
+        </>}
         <div className="footnote"><ShieldCheck size={15}/> PAYCOM verifies payments with the provider before marking an order as paid. <span>·</span> No secret keys are stored on this device.</div>
       </div>
     </main>

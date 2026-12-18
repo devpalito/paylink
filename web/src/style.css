@@ -167,3 +167,38 @@
 
 @media(max-width:1050px){.content{padding:30px 24px}.columns{grid-template-columns:1fr}.sidebar{width:220px}.main{margin-left:220px}.topbar{padding:0 25px}}
 @media(max-width:680px){.sidebar{transform:translateX(-100%);transition:transform .2s;width:260px}.sidebar.show{transform:translateX(0)}.main{margin-left:0}.topbar{height:60px;padding:0 15px}.mobileOnly{display:grid}.topRight{font-size:10px}.content{padding:27px 15px}.welcome{align-items:flex-start;gap:12px}.welcome h1{font-size:25px}.dateTag{font-size:0;padding:9px}.dateTag svg{width:17px}.stats{grid-template-columns:1fr;gap:10px}.statCard{padding:15px 17px}.statCard strong{margin:10px 0 3px;font-size:22px}.columns{display:flex;flex-direction:column}.panel{padding:18px}.orderRow{gap:8px}.orderDetails b{max-width:130px}.orderAmount b{font-size:10px}.orderActions{flex-direction:column}.footnote{align-items:flex-start;line-height:1.5}.authCard,.publicCard{padding:26px 22px}.welcomeActions{align-items:flex-end;flex-direction:column}.adminForm{grid-template-columns:1fr}.checkoutBar{padding:0 8px}.checkoutBar b{font-size:10px}.secureTag{font-size:0}.welcomeActions .secondaryBtn{font-size:9px;padding:8px}}
+
+/* Nav buttons, logos, analytics, return */
+.navBtn{width:100%;border:0;background:transparent;text-align:left;font:inherit}
+.navBtn:hover{background:#ffffff1a;color:#fff}
+.navBtn.active{background:#ffffff2b;color:#fff}
+.returnBar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+.returnBtn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:#fff;color:var(--sea);border-radius:8px;padding:9px 14px;font-size:12px;font-weight:700}
+.returnBtn:hover{border-color:var(--sea-bright);background:var(--sea-soft)}
+.pageTitle{font:800 24px Manrope,sans-serif;letter-spacing:-.8px;margin:0;color:var(--ink)}
+.logoImg{width:28px;height:28px;border-radius:7px;object-fit:contain;background:#fff;border:1px solid var(--line);flex-shrink:0}
+.logoImg.lg{width:36px;height:36px;border-radius:9px}
+.logoFallback{width:28px;height:28px;border-radius:7px;background:var(--sea-soft);color:var(--sea);display:grid;place-items:center;font-weight:800;font-size:12px;flex-shrink:0}
+.providerOption .optRow{display:flex;align-items:center;gap:10px;min-width:0}
+.providerPickerBtn .selRow{display:flex;align-items:center;gap:10px;min-width:0}
+.providerPickerBtn .selText{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:left}
+.providerPickerBtn .selText small{font-size:9px;color:var(--muted);font-weight:500}
+.adminForm .logoUpload{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted)}
+.adminForm input[type=file]{height:auto;padding:6px;font-size:10px;border:1px dashed var(--line);background:var(--sea-softer)}
+.providerAdminRow .adminRowLeft{display:flex;align-items:center;gap:10px;min-width:0}
+.providerAdminRow .adminRowMeta{display:flex;flex-direction:column;gap:4px;min-width:0}
+.analyticsPanel{margin-bottom:18px}
+.analyticsHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.analyticsStats{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border-radius:20px;padding:5px 10px;font-size:10px;font-weight:700;background:var(--sea-soft);color:var(--sea)}
+.chip.online{background:#e2f7ee;color:#0d7a5f}
+.chip.offline{background:#f2f5f7;color:#5c7787}
+.analyticsTableWrap{overflow-x:auto}
+.analyticsTable{width:100%;border-collapse:collapse;font-size:11px;min-width:620px}
+.analyticsTable th{text-align:left;font-size:9px;letter-spacing:.8px;color:var(--muted);font-weight:700;padding:8px 8px;border-bottom:1px solid var(--line)}
+.analyticsTable td{padding:10px 8px;border-bottom:1px solid #eaf2f6;vertical-align:middle;color:var(--ink)}
+.analyticsTable td small{display:block;color:var(--muted);font-size:9px;margin-top:2px;overflow-wrap:anywhere}
+.statusDot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:#9fb4c0}
+.statusDot.online{background:#12a67a}
+.analyticsEmpty{padding:24px 8px;text-align:center;color:var(--muted);font-size:11px}
+@media(max-width:680px){.analyticsTable{min-width:520px}}

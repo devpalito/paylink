@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS crypto_checkouts (
  checkout_url TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL,
  FOREIGN KEY(order_id) REFERENCES orders(id), FOREIGN KEY(provider_id) REFERENCES crypto_providers(id)
 );
+CREATE TABLE IF NOT EXISTS analytics_visits (
+ id TEXT PRIMARY KEY, visitor_id TEXT NOT NULL, order_id TEXT NOT NULL,
+ name TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '',
+ visits INTEGER NOT NULL DEFAULT 1, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+ UNIQUE(visitor_id, order_id),
+ FOREIGN KEY(order_id) REFERENCES orders(id)
+);
 `);
 export const now = () => new Date().toISOString();
 export const id = () => crypto.randomUUID();
@@ -39,3 +46,6 @@ export default db;
 const providerColumns = db.prepare('PRAGMA table_info(crypto_providers)').all().map(c => c.name);
 if (!providerColumns.includes('wallet_address')) db.exec("ALTER TABLE crypto_providers ADD COLUMN wallet_address TEXT NOT NULL DEFAULT ''");
 if (!providerColumns.includes('network')) db.exec("ALTER TABLE crypto_providers ADD COLUMN network TEXT NOT NULL DEFAULT ''");
+if (!providerColumns.includes('logo_url')) db.exec("ALTER TABLE crypto_providers ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''");
+const orderColumns = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+if (!orderColumns.includes('customer_name')) db.exec("ALTER TABLE orders ADD COLUMN customer_name TEXT NOT NULL DEFAULT ''");
