@@ -95,6 +95,7 @@ export default {
     if (method === 'OPTIONS') return empty(204);
 
     const db = env.DB;
+    let m;
     try {
       await ensureAdmin(db, env);
 
@@ -202,7 +203,7 @@ export default {
           const provider = await db.prepare('SELECT * FROM crypto_providers WHERE id=?').bind(idValue).first();
           return json({ provider }, 201);
         }
-        let m = path.match(/^\/api\/admin\/crypto-providers\/([^/]+)$/);
+        m = path.match(/^\/api\/admin\/crypto-providers\/([^/]+)$/);
         if (m && method === 'PATCH') {
           const current = await db.prepare('SELECT * FROM crypto_providers WHERE id=?').bind(m[1]).first();
           if (!current) return json({ error: 'Provider not found.' }, 404);

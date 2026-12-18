@@ -466,7 +466,7 @@ export default function App(){
             <div className="actionRow">
               <button className="actionCircle" onClick={()=>setView('links')}><span className="actionIcon"><Plus size={18}/></span><span>New link</span></button>
               <button className="actionCircle" onClick={()=>setView('links')}><span className="actionIcon"><Link2 size={18}/></span><span>Payment links</span></button>
-              <button className="actionCircle" onClick={()=>{setView('admin');loadAdminProviders();}}><span className="actionIcon"><ShieldCheck size={18}/></span><span>Providers</span></button>
+              {isAdmin && <button className="actionCircle" onClick={()=>{setView('admin');loadAdminProviders();}}><span className="actionIcon"><ShieldCheck size={18}/></span><span>Providers</span></button>}
               <button className="actionCircle" onClick={()=>setView('account')}><span className="actionIcon"><Wallet size={18}/></span><span>Account</span></button>
             </div>
           </div>
