@@ -76,6 +76,7 @@ function WalletCard({ provider, copiedKey, setCopiedKey, idPrefix='pay' }){
 export default function App(){
   const [token,setToken] = useState(localStorage.getItem('paylink_token')||'');
   const [user,setUser] = useState(null);
+  const isAdmin = !!user?.isAdmin;
   const [orders,setOrders] = useState([]);
   const [authMode,setAuthMode] = useState('login');
   const [email,setEmail] = useState('');
@@ -130,7 +131,7 @@ export default function App(){
   const refresh = async () => { if(!token)return; try { const [me,list,cp]=await Promise.all([request('/api/me'),request('/api/orders'),fetch(`${API}/api/crypto-providers`).then(r=>r.json())]);setUser(me.user);setOrders(list.orders);setCryptoProviders(cp.providers||[]); } catch(e){setError(e.message); if(e.message.includes('sign in'))logout();} };
   useEffect(()=>{refresh()},[token]);
   useEffect(()=>{
-    if(!token){ setAnalytics(null); return; }
+    if(!token || !isAdmin){ setAnalytics(null); setAnalyticsDenied(false); return; }
     let stop=false;
     const load=async()=>{
       try{
@@ -145,7 +146,7 @@ export default function App(){
     load();
     const timer=setInterval(load,10000);
     return ()=>{stop=true; clearInterval(timer);};
-  },[token]);
+  },[token,isAdmin]);
   useEffect(()=>{
     fetch(`${API}/api/crypto-providers`).then(r=>r.json()).then(d=>setCryptoProviders(d.providers||[])).catch(()=>{});
     fetch(`${API}/api/currencies`).then(r=>r.json()).then(d=>{if(Array.isArray(d.currencies)&&d.currencies.length)setCurrencies(d.currencies)}).catch(()=>{});
@@ -194,7 +195,7 @@ export default function App(){
   }
   function logout(){localStorage.removeItem('paylink_token');setToken('');setUser(null);setOrders([]);}
   async function authenticate(e){
-    e.preventDefault();setBusy(true);setError('');try{const data=await request(`/api/auth/${authMode==='login'?'login':'register'}`,{method:'POST',body:JSON.stringify({email,password})});localStorage.setItem('paylink_token',data.token);setToken(data.token);setPassword('');}catch(e){setError(e.message)}finally{setBusy(false)}
+    e.preventDefault();setBusy(true);setError('');try{const data=await request(`/api/auth/${authMode==='login'?'login':'register'}`,{method:'POST',body:JSON.stringify({email,password})});localStorage.setItem('paylink_token',data.token);setToken(data.token);setUser(data.user||null);setPassword('');}catch(e){setError(e.message)}finally{setBusy(false)}
   }
   const orderCurrency = currency==='__custom' ? customCurrency.trim().toUpperCase() : currency;
   async function createOrder(e){
@@ -434,7 +435,7 @@ export default function App(){
       <nav className="pillNav">
         <button className={`navItem navBtn ${view==='overview'?'active':''}`} onClick={()=>{setView('overview');setMobileMenu(false)}}><Wallet size={17}/> Dashboard overview</button>
         <button className={`navItem navBtn ${view==='links'?'active':''}`} onClick={()=>{setView('links');setMobileMenu(false)}}><Link2 size={17}/> Payment links</button>
-        <button className={`navItem navBtn ${view==='admin'?'active':''}`} onClick={()=>{setView('admin');loadAdminProviders();setMobileMenu(false)}}><ShieldCheck size={17}/> Crypto providers</button>
+        {isAdmin && <button className={`navItem navBtn ${view==='admin'?'active':''}`} onClick={()=>{setView('admin');loadAdminProviders();setMobileMenu(false)}}><ShieldCheck size={17}/> Crypto providers</button>}
         <button className={`navItem navBtn ${view==='account'?'active':''}`} onClick={()=>{setView('account');setMobileMenu(false)}}><ShieldCheck size={17}/> Account</button>
       </nav>
       <div className="navBottom">
@@ -460,7 +461,7 @@ export default function App(){
                 <div className="heroBalance">{paidDisplay}</div>
                 <div className="heroLabel">PAID ORDERS BALANCE · {orders.length} payment links · {pending} awaiting payment</div>
               </div>
-              <div className="heroBadge"><ShieldCheck size={16}/> Secure workspace</div>
+              <div className="heroBadge"><ShieldCheck size={16}/> {isAdmin ? 'Admin workspace' : 'Secure workspace'}</div>
             </div>
             <div className="actionRow">
               <button className="actionCircle" onClick={()=>setView('links')}><span className="actionIcon"><Plus size={18}/></span><span>New link</span></button>
@@ -474,7 +475,7 @@ export default function App(){
             <div className="statCard"><div className="statHead">TOTAL REQUESTS <Link2 size={17}/></div><strong>{orders.length}</strong><span className="statFoot">All created orders</span></div>
             <div className="statCard"><div className="statHead">AWAITING PAYMENT <Clock3 size={17}/></div><strong>{pending}</strong><span className="statFoot">Pending orders</span></div>
           </div>
-          {analyticsPanel}
+          {isAdmin && analyticsPanel}
           <div className="columns">
             <section className="panel createPanel">
               <div className="panelTitle"><div><div className="eyebrow">NEW REQUEST</div><h2>Create payment link</h2></div><span className="roundIcon"><Plus/></span></div>
@@ -517,7 +518,7 @@ export default function App(){
           </section>
         </>}
 
-        {view==='admin' && <>
+        {view==='admin' && isAdmin && <>
           <div className="returnBar">
             <div style={{display:'flex',alignItems:'center',gap:12}}>
               <button className="returnBtn" onClick={()=>setView('overview')}><ArrowLeft size={15}/> Return to overview</button>

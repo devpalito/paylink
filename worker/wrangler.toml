@@ -1,0 +1,15 @@
+name = "paycom-api"
+main = "src/index.js"
+compatibility_date = "2026-12-18"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ADMIN_EMAIL = "palito.com.usd@gmail.com"
+DEFAULT_CURRENCY = "NGN"
+WEB_ORIGIN = "https://paycom-5xe.pages.dev,https://paylink-app-caz.pages.dev,https://paylink-app.pages.dev"
+ANALYTICS_ONLINE_MS = "60000"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "paycom-db"
+database_id = "a5d76bdc-5a00-40a4-af8b-950d08401ec3"
