@@ -104,6 +104,17 @@ export default function App(){
   const [analyticsDenied, setAnalyticsDenied] = useState(false);
   const [analyticsError, setAnalyticsError] = useState('');
   const [customerName, setCustomerName] = useState('');
+  const [authScreen, setAuthScreen] = useState('auth'); // auth | forgot
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [resetNotice, setResetNotice] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [pwNotice, setPwNotice] = useState('');
+  const [pwError, setPwError] = useState('');
   const routeOrderId = window.location.pathname.match(/^\/pay\/([^/]+)/)?.[1];
   const checkoutMatch = window.location.pathname.match(/^\/checkout\/([^/]+)/);
 
@@ -154,6 +165,30 @@ export default function App(){
   const pending = orders.filter(o=>o.status!=='paid').length;
   const selectedProvider = cryptoProviders.find(p=>p.id===selectedProviderId) || null;
 
+  async function submitReset(e){
+    e.preventDefault(); setResetError(''); setResetNotice('');
+    if(resetPassword.length < 10){ setResetError('New password must be at least 10 characters.'); return; }
+    if(resetPassword !== resetConfirm){ setResetError('Passwords do not match.'); return; }
+    setBusy(true);
+    try{
+      const r=await fetch(`${API}/api/auth/reset-password`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:resetEmail,newPassword:resetPassword})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.error||'Could not reset password.');
+      setResetNotice(d.message||'Password changed. You can sign in with your new password.');
+      setResetEmail(''); setResetPassword(''); setResetConfirm('');
+      setAuthMode('login'); setError('');
+    }catch(e){ setResetError(e.message); } finally { setBusy(false); }
+  }
+  async function submitChangePassword(e){
+    e.preventDefault(); setPwError(''); setPwNotice('');
+    if(newPw.length < 10){ setPwError('New password must be at least 10 characters.'); return; }
+    if(newPw !== confirmPw){ setPwError('Passwords do not match.'); return; }
+    setBusy(true);
+    try{
+      const d=await request('/api/auth/change-password',{method:'POST',body:JSON.stringify({currentPassword:curPw,newPassword:newPw})});
+      setPwNotice(d.message||'Password updated.'); setCurPw(''); setNewPw(''); setConfirmPw('');
+    }catch(e){ setPwError(e.message); } finally { setBusy(false); }
+  }
   function logout(){localStorage.removeItem('paylink_token');setToken('');setUser(null);setOrders([]);}
   async function authenticate(e){
     e.preventDefault();setBusy(true);setError('');try{const data=await request(`/api/auth/${authMode==='login'?'login':'register'}`,{method:'POST',body:JSON.stringify({email,password})});localStorage.setItem('paylink_token',data.token);setToken(data.token);setPassword('');}catch(e){setError(e.message)}finally{setBusy(false)}
@@ -284,6 +319,21 @@ export default function App(){
     </div>
   </div>;
 
+  if(!token && authScreen==='forgot') return <div className="authShell"><div className="authCard"><Brand/>
+    <div className="eyebrow">ACCOUNT RECOVERY</div>
+    <h1>Reset your password</h1>
+    <p className="muted">Enter your registered email and choose a new password. Your old password will stop working immediately.</p>
+    <form onSubmit={submitReset} className="stack">
+      <label>Registered email address<input type="email" required value={resetEmail} onChange={e=>setResetEmail(e.target.value)} placeholder="you@example.com"/></label>
+      <label>New password<input type="password" minLength="10" required value={resetPassword} onChange={e=>setResetPassword(e.target.value)} placeholder="At least 10 characters"/></label>
+      <label>Confirm new password<input type="password" minLength="10" required value={resetConfirm} onChange={e=>setResetConfirm(e.target.value)} placeholder="Re-enter new password"/></label>
+      <button className="primary full" disabled={busy}>{busy?'Updating password…':'Change password'}</button>
+    </form>
+    {resetError&&<div className="alert error">{resetError}</div>}
+    <p className="switch"><button type="button" onClick={()=>{setAuthScreen('auth');setResetError('')}}>← Back to sign in</button></p>
+    <div className="secure"><ShieldCheck size={15}/> No email service is connected; reset completes directly on this screen.</div>
+  </div></div>;
+
   if(!token) return <div className="authShell"><div className="authCard"><Brand/>
     <div className="eyebrow">PAYMENTS, MADE SIMPLE</div>
     <h1>{authMode==='login'?'Welcome back':'Create your PAYCOM account'}</h1>
@@ -294,6 +344,8 @@ export default function App(){
       <button className="primary full" disabled={busy}>{busy?'Please wait…':authMode==='login'?'Sign in':'Create account'}</button>
     </form>
     {error&&<div className="alert error">{error}</div>}
+    {resetNotice&&<div className="alert success">{resetNotice}</div>}
+    {authMode==='login'&&<p className="switch" style={{marginTop:14,marginBottom:0}}><button type="button" onClick={()=>{setAuthScreen('forgot');setError('');setResetNotice('')}}>Forgot password?</button></p>}
     <p className="switch">{authMode==='login'?"New to PAYCOM?":"Already have an account?"} <button onClick={()=>setAuthMode(authMode==='login'?'register':'login')}>{authMode==='login'?'Create an account':'Sign in'}</button></p>
     <div className="secure"><ShieldCheck size={15}/> Your payment credentials are handled securely.</div>
   </div></div>;
@@ -342,9 +394,12 @@ export default function App(){
     <aside className={`sidebar ${mobileMenu?'show':''}`}>
       <Brand/>
       <div className="navLabel">WORKSPACE</div>
-      <button className={`navItem navBtn ${view==='overview'?'active':''}`} onClick={()=>{setView('overview');setMobileMenu(false)}}><Wallet size={17}/> Dashboard overview</button>
-      <button className={`navItem navBtn ${view==='links'?'active':''}`} onClick={()=>{setView('links');setMobileMenu(false)}}><Link2 size={17}/> Payment links</button>
-      <button className={`navItem navBtn ${view==='admin'?'active':''}`} onClick={()=>{setView('admin');loadAdminProviders();setMobileMenu(false)}}><ShieldCheck size={17}/> Crypto providers</button>
+      <nav className="pillNav">
+        <button className={`navItem navBtn ${view==='overview'?'active':''}`} onClick={()=>{setView('overview');setMobileMenu(false)}}><Wallet size={17}/> Dashboard overview</button>
+        <button className={`navItem navBtn ${view==='links'?'active':''}`} onClick={()=>{setView('links');setMobileMenu(false)}}><Link2 size={17}/> Payment links</button>
+        <button className={`navItem navBtn ${view==='admin'?'active':''}`} onClick={()=>{setView('admin');loadAdminProviders();setMobileMenu(false)}}><ShieldCheck size={17}/> Crypto providers</button>
+        <button className={`navItem navBtn ${view==='account'?'active':''}`} onClick={()=>{setView('account');setMobileMenu(false)}}><ShieldCheck size={17}/> Account</button>
+      </nav>
       <div className="navBottom">
         <div className="avatar">{user?.email?.[0]?.toUpperCase()||'P'}</div>
         <div className="userInfo"><b>{user?.email||'PAYCOM user'}</b><span>Merchant account</span></div>
@@ -354,19 +409,27 @@ export default function App(){
     <main className="main">
       <header className="topbar">
         <button className="iconBtn mobileOnly" onClick={()=>setMobileMenu(!mobileMenu)}>{mobileMenu?<X/>:<Menu/>}</button>
-        <div><span className="muted">Workspace /</span> {view==='overview'?'Overview':view==='links'?'Payment links':'Crypto providers'}</div>
+        <div><span className="muted">Workspace /</span> {view==='overview'?'Overview':view==='links'?'Payment links':view==='admin'?'Crypto providers':'Account'}</div>
         <div className="topRight"><span className="liveDot"/> Secure workspace</div>
       </header>
       <div className="content">
         {(notice||error)&&<div className={`alert ${error?'error':'success'}`}>{error||notice}<button onClick={()=>{setError('');setNotice('')}}>×</button></div>}
 
         {view==='overview' && <>
-          <div className="welcome">
-            <div><div className="eyebrow">YOUR BUSINESS AT A GLANCE</div><h1>Good to see you.</h1><p className="muted">Create a payment request and let customers pay from a link.</p></div>
-            <div className="welcomeActions">
-              <button className="secondaryBtn" onClick={()=>setView('links')}>Payment links</button>
-              <button className="secondaryBtn" onClick={()=>{setView('admin');loadAdminProviders();}}>Crypto provider settings</button>
-              <div className="dateTag"><Clock3 size={15}/> {new Date().toLocaleDateString('en-NG',{weekday:'short',day:'numeric',month:'short'})}</div>
+          <div className="heroCard">
+            <div className="heroTop">
+              <div>
+                <div className="heroEyebrow">HELLO, {user?.email?.split('@')[0]?.toUpperCase()||'MERCHANT'}</div>
+                <div className="heroBalance">{paidDisplay}</div>
+                <div className="heroLabel">PAID ORDERS BALANCE · {orders.length} payment links · {pending} awaiting payment</div>
+              </div>
+              <div className="heroBadge"><ShieldCheck size={16}/> Secure workspace</div>
+            </div>
+            <div className="actionRow">
+              <button className="actionCircle" onClick={()=>setView('links')}><span className="actionIcon"><Plus size={18}/></span><span>New link</span></button>
+              <button className="actionCircle" onClick={()=>setView('links')}><span className="actionIcon"><Link2 size={18}/></span><span>Payment links</span></button>
+              <button className="actionCircle" onClick={()=>{setView('admin');loadAdminProviders();}}><span className="actionIcon"><ShieldCheck size={18}/></span><span>Providers</span></button>
+              <button className="actionCircle" onClick={()=>setView('account')}><span className="actionIcon"><Wallet size={18}/></span><span>Account</span></button>
             </div>
           </div>
           <div className="stats">
@@ -445,6 +508,33 @@ export default function App(){
             </div>)}</div>
             <p className="tiny muted">For Alchemy Pay, use its merchant-issued app ID and signed Page Integration URL or implement its server API. Do not paste app secrets into the browser. Generic providers require a server-side webhook/API adapter before automatic paid status is safe.</p>
           </section>
+        </>}
+        {view==='account' && <>
+          <div className="returnBar">
+            <div style={{display:'flex',alignItems:'center',gap:12}}>
+              <button className="returnBtn" onClick={()=>setView('overview')}><ArrowLeft size={15}/> Return to overview</button>
+              <h1 className="pageTitle">Account settings</h1>
+            </div>
+          </div>
+          <div className="columns">
+            <section className="panel">
+              <div className="panelTitle"><div><div className="eyebrow">PROFILE</div><h2>Signed in as</h2></div><span className="roundIcon"><ShieldCheck size={18}/></span></div>
+              <div className="profileBlock"><div className="avatar" style={{width:48,height:48,fontSize:18}}>{user?.email?.[0]?.toUpperCase()||'P'}</div><div><b style={{fontSize:14}}>{user?.email||'PAYCOM user'}</b><span style={{display:'block',fontSize:11,color:'var(--muted)',marginTop:3}}>Merchant account</span></div></div>
+              <button className="secondaryBtn" style={{marginTop:18}} onClick={logout}><LogOut size={14} style={{verticalAlign:'-2px',marginRight:6}}/>Sign out</button>
+            </section>
+            <section className="panel">
+              <div className="panelTitle"><div><div className="eyebrow">SECURITY</div><h2>Change password</h2></div></div>
+              <form onSubmit={submitChangePassword} className="stack">
+                <label>Current password<input type="password" required value={curPw} onChange={e=>setCurPw(e.target.value)} placeholder="Your current password"/></label>
+                <label>New password<input type="password" minLength="10" required value={newPw} onChange={e=>setNewPw(e.target.value)} placeholder="At least 10 characters"/></label>
+                <label>Confirm new password<input type="password" minLength="10" required value={confirmPw} onChange={e=>setConfirmPw(e.target.value)} placeholder="Re-enter new password"/></label>
+                <button className="primary" disabled={busy}>{busy?'Updating…':'Change password'}</button>
+              </form>
+              {pwError&&<div className="alert error" style={{marginTop:14,marginBottom:0}}>{pwError}</div>}
+              {pwNotice&&<div className="alert success" style={{marginTop:14,marginBottom:0}}>{pwNotice}</div>}
+              <p className="tiny muted" style={{marginTop:12}}>Passwords are hashed with bcrypt. You stay signed in after changing your password.</p>
+            </section>
+          </div>
         </>}
         <div className="footnote"><ShieldCheck size={15}/> PAYCOM verifies payments with the provider before marking an order as paid. <span>·</span> No secret keys are stored on this device.</div>
       </div>

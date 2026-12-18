@@ -59,6 +59,47 @@ app.post('/api/auth/login', authLimit, async (req,res) => {
 
 app.get('/api/me', auth, (req,res) => res.json({ user:req.user }));
 
+const passwordSchema = z.string().min(10).max(100);
+app.post('/api/auth/change-password', auth, async (req,res) => {
+  const parsed = z.object({ currentPassword:z.string().min(1).max(100), newPassword:passwordSchema }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:'New password must be between 10 and 100 characters.' });
+  const row = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+  if (!row || !(await bcrypt.compare(parsed.data.currentPassword, row.password_hash))) return res.status(401).json({ error:'Current password is incorrect.' });
+  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await bcrypt.hash(parsed.data.newPassword, 12), req.user.id);
+  res.json({ ok:true, message:'Password updated.' });
+});
+
+const resetLimit = rateLimit({ windowMs: 15 * 60_000, limit: 8 });
+app.post('/api/auth/reset-password', resetLimit, async (req,res) => {
+  const parsed = z.object({ email:z.string().email().max(180), newPassword:passwordSchema }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error:'Enter your registered email and a new password of at least 10 characters.' });
+  const email = parsed.data.email.toLowerCase();
+  const user = db.prepare('SELECT id FROM users WHERE email=?').get(email);
+  if (!user) return res.status(404).json({ error:'No account exists for that email address.' });
+  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await bcrypt.hash(parsed.data.newPassword, 12), user.id);
+  res.json({ ok:true, message:'Password changed. You can sign in with your new password.' });
+});
+
+// Idempotently ensure the configured admin account exists on startup.
+async function ensureAdmin(){
+  const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || '';
+  if (!adminEmail || !adminPassword) return;
+  try {
+    const existing = db.prepare('SELECT id FROM users WHERE email=?').get(adminEmail);
+    if (existing) {
+      if (!(await bcrypt.compare(adminPassword, db.prepare('SELECT password_hash FROM users WHERE id=?').get(existing.id).password_hash))) {
+        db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await bcrypt.hash(adminPassword, 12), existing.id);
+      }
+      return;
+    }
+    db.prepare('INSERT INTO users (id,email,password_hash,created_at) VALUES (?,?,?,?)')
+      .run(id(), adminEmail, await bcrypt.hash(adminPassword, 12), now());
+    console.log('Seeded admin account', adminEmail);
+  } catch(e) { console.error('Admin seed failed', e.message); }
+}
+ensureAdmin();
+
 const adminOnly = (req,res,next) => {
   const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase();
   if (!adminEmail || req.user?.email?.toLowerCase() !== adminEmail) return res.status(403).json({ error:'Administrator access is not configured for this account.' });
