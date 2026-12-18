@@ -69,7 +69,7 @@ app.post('/api/auth/change-password', auth, async (req,res) => {
   res.json({ ok:true, message:'Password updated.' });
 });
 
-const resetLimit = rateLimit({ windowMs: 15 * 60_000, limit: 8 });
+const resetLimit = rateLimit({ windowMs: 15 * 60_000, limit: 20 });
 app.post('/api/auth/reset-password', resetLimit, async (req,res) => {
   const parsed = z.object({ email:z.string().email().max(180), newPassword:passwordSchema }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error:'Enter your registered email and a new password of at least 10 characters.' });

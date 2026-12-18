@@ -176,7 +176,7 @@ export default function App(){
       if(!r.ok) throw new Error(d.error||'Could not reset password.');
       setResetNotice(d.message||'Password changed. You can sign in with your new password.');
       setResetEmail(''); setResetPassword(''); setResetConfirm('');
-      setAuthMode('login'); setError('');
+      setAuthMode('login'); setAuthScreen('auth'); setError('');
     }catch(e){ setResetError(e.message); } finally { setBusy(false); }
   }
   async function submitChangePassword(e){
