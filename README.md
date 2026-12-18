@@ -1,6 +1,6 @@
-# PayLink — Web + Android starter
+# PAYCOM — Web + Android starter
 
-A standalone PayLink starter with:
+A standalone PAYCOM starter with:
 - responsive React web app / installable PWA
 - Capacitor Android wrapper
 - Express API

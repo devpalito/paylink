@@ -1,9 +1,9 @@
 {
-  "name": "PayLink",
-  "short_name": "PayLink",
+  "name": "PAYCOM",
+  "short_name": "PAYCOM",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b1220",
-  "theme_color": "#0b1220",
+  "background_color": "#0b5c82",
+  "theme_color": "#0b5c82",
   "icons": []
 }

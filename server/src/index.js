@@ -29,10 +29,14 @@ function auth(req, res, next) {
   } catch { return res.status(401).json({ error: 'Please sign in again.' }); }
 }
 const money = amount => Number(amount);
-const publicOrder = o => ({ id:o.id, description:o.description, amountKobo:o.amount_kobo, currency:o.currency, status:o.status, createdAt:o.created_at });
+const publicOrder = o => ({ id:o.id, description:o.description, amountKobo:o.amount_kobo, amount:Number((o.amount_kobo/100).toFixed(2)), currency:o.currency, status:o.status, createdAt:o.created_at });
 
-app.get('/', (_,res) => res.json({ ok:true, service:'PayLink API', health:'/api/health' }));
-app.get('/api/health', (_,res) => res.json({ ok:true, service:'PayLink API' }));
+app.get('/', (_,res) => res.json({ ok:true, service:'PAYCOM API', health:'/api/health' }));
+app.get('/api/health', (_,res) => res.json({ ok:true, service:'PAYCOM API' }));
+
+const DEFAULT_CURRENCIES = ['NGN','USD','GHS','KES','ZAR','EUR','GBP','CAD','AUD','JPY','XOF','EGP','INR','AED','TRY','CNY'];
+const currencies = () => [...new Set([...DEFAULT_CURRENCIES, ...(process.env.EXTRA_CURRENCIES||'').split(',').map(c=>c.trim().toUpperCase()).filter(c=>/^[A-Z]{3}$/.test(c))])];
+app.get('/api/currencies', (_,res) => res.json({ currencies: currencies() }));
 
 app.post('/api/auth/register', authLimit, async (req,res) => {
   const parsed = z.object({ email:z.string().email().max(180), password:z.string().min(10).max(100) }).safeParse(req.body);
@@ -136,13 +140,17 @@ app.get('/api/orders', auth, (req,res) => {
 });
 
 app.post('/api/orders', auth, (req,res) => {
+  const body = req.body || {};
+  const currency = String(body.currency || (body.amountNaira !== undefined && body.amount === undefined ? 'NGN' : (process.env.DEFAULT_CURRENCY || 'NGN'))).trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error:'Enter a valid 3-letter currency code.' });
+  const rawAmount = body.amount !== undefined ? body.amount : body.amountNaira;
   const parsed = z.object({
     description:z.string().trim().min(2).max(120),
-    amountNaira:z.number().positive().max(10_000_000)
-  }).safeParse(req.body);
+    amount:z.number().positive().max(10_000_000)
+  }).safeParse({ description:body.description, amount: Number(rawAmount) });
   if (!parsed.success) return res.status(400).json({ error:'Enter a description and a valid amount.' });
-  const amount = Math.round(parsed.data.amountNaira * 100);
-  const order = { id:nanoid(12), user_id:req.user.id, description:parsed.data.description, amount_kobo:amount, currency:process.env.DEFAULT_CURRENCY || 'NGN', status:'pending', created_at:now() };
+  const amount = Math.round(parsed.data.amount * 100);
+  const order = { id:nanoid(12), user_id:req.user.id, description:parsed.data.description, amount_kobo:amount, currency, status:'pending', created_at:now() };
   db.prepare('INSERT INTO orders (id,user_id,description,amount_kobo,currency,status,created_at) VALUES (?,?,?,?,?,?,?)')
     .run(order.id,order.user_id,order.description,order.amount_kobo,order.currency,order.status,order.created_at);
   res.status(201).json({ order:publicOrder(order) });

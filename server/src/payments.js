@@ -33,7 +33,7 @@ export async function initializeCheckout(order, user, provider) {
         tx_ref: reference, amount: (order.amount_kobo / 100).toFixed(2), currency: order.currency,
         redirect_url: callback,
         customer: { email: user.email },
-        customizations: { title: 'PayLink', description: order.description },
+        customizations: { title: 'PAYCOM', description: order.description },
         meta: { order_id: order.id }
       })
     });
