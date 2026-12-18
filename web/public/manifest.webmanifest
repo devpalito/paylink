@@ -3,7 +3,10 @@
   "short_name": "PAYCOM",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b5c82",
-  "theme_color": "#0b5c82",
+  "orientation": "portrait",
+  "background_color": "#090b20",
+  "theme_color": "#090b20",
+  "description": "PAYCOM secure payment links, crypto checkout and exchange P2P payments",
+  "permissions": ["camera", "notifications", "clipboard-write"],
   "icons": []
 }

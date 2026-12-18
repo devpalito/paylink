@@ -59,8 +59,21 @@ const safeLogo = value => {
 const publicOrder = o => ({
   id: o.id, description: o.description, amountKobo: o.amount_kobo,
   amount: Number((o.amount_kobo / 100).toFixed(2)), currency: o.currency,
-  status: o.status, createdAt: o.created_at, customerName: o.customer_name || ''
+  status: o.status, createdAt: o.created_at, customerName: o.customer_name || '',
+  confirmedAt: o.confirmed_at || '', rejectionReason: o.rejection_reason || '',
+  slipStatus: o.slip_status || '', slipUploadedAt: o.slip_uploaded_at || '',
+  slipId: o.slip_id || ''
 });
+const EXCHANGE_DEFAULT_URLS = { bybit: 'https://www.bybit.com/', bitget: 'https://www.bitget.com/', binance: 'https://www.binance.com/' };
+const defaultExchangeUrl = name => {
+  const key = String(name || '').toLowerCase();
+  for (const k of Object.keys(EXCHANGE_DEFAULT_URLS)) if (key.includes(k)) return EXCHANGE_DEFAULT_URLS[k];
+  return 'https://www.bybit.com/';
+};
+const SLIP_MAX_BYTES = 2 * 1024 * 1024;
+const SLIP_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'];
+const CHUNK = 50000;
+const slipMeta = s => ({ id: s.id, orderId: s.order_id, providerId: s.provider_id, providerName: s.provider_name, filename: s.filename, mimeType: s.mime_type, sizeBytes: s.size_bytes, status: s.status, rejectReason: s.reject_reason || '', uploadedAt: s.uploaded_at, reviewedAt: s.reviewed_at || '', reviewedBy: s.reviewed_by || '' });
 
 // Simple in-memory rate limiter (best effort per isolate).
 const buckets = new Map();
@@ -161,8 +174,9 @@ export default {
 
       // ---------- public providers ----------
       if (method === 'GET' && path === '/api/crypto-providers') {
-        const { results } = await db.prepare('SELECT id,name,website_url,network,wallet_address,logo_url,enabled,display_mode FROM crypto_providers WHERE enabled=1 ORDER BY name').all();
-        return json({ providers: results || [] });
+        const { results } = await db.prepare('SELECT id,name,website_url,kind,network,wallet_address,logo_url,enabled,display_mode FROM crypto_providers WHERE enabled=1 ORDER BY kind DESC, name').all();
+        const providers = (results || []).map(p => ({ ...p, kind: p.kind || 'onramp', url: p.website_url || (p.kind === 'exchange' ? defaultExchangeUrl(p.name) : '') }));
+        return json({ providers });
       }
 
       // ---------- admin routes ----------
@@ -176,7 +190,10 @@ export default {
           const providers = await db.prepare('SELECT COUNT(*) AS c FROM crypto_providers').first();
           const visits = await db.prepare('SELECT COUNT(*) AS c FROM analytics_visits').first();
           const paid = await db.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s FROM orders WHERE status='paid'").first();
-          return json({ stats: { users: users.c, orders: orders.c, providers: providers.c, visits: visits.c, paidKobo: paid.s } });
+          const confirmed = await db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='paid'").first();
+          const slipPending = await db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='slip_uploaded'").first();
+          const rejected = await db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='rejected'").first();
+          return json({ stats: { users: users.c, orders: orders.c, providers: providers.c, visits: visits.c, paidKobo: paid.s, confirmedOrders: confirmed.c, slipsAwaitingConfirmation: slipPending.c, rejectedOrders: rejected.c } });
         }
         if (method === 'GET' && path === '/api/admin/crypto-providers') {
           const { results } = await db.prepare('SELECT * FROM crypto_providers ORDER BY created_at DESC').all();
@@ -186,20 +203,26 @@ export default {
           const body = await readJson(request);
           const parsed = z.object({
             name: z.string().trim().min(2).max(60),
-            websiteUrl: z.string().url(),
-            checkoutUrlTemplate: z.string().url(),
+            kind: z.enum(['onramp', 'exchange']).default('onramp'),
+            websiteUrl: z.string().url().optional().or(z.literal('')),
+            checkoutUrlTemplate: z.string().url().optional().or(z.literal('')),
             walletAddress: z.string().trim().min(10).max(180),
             network: z.string().trim().min(2).max(60),
             displayMode: z.enum(['auto', 'embedded', 'browser']).default('auto'),
             enabled: z.boolean().default(true),
             logoUrl: z.string().trim().max(LOGO_MAX).optional()
           }).safeParse(body);
-          if (!parsed.success) return json({ error: 'Enter a valid provider name and HTTPS website/checkout URL.' }, 400);
-          if (!safeHttps(parsed.data.websiteUrl) || !safeHttps(parsed.data.checkoutUrlTemplate)) return json({ error: 'Only HTTPS provider URLs are allowed.' }, 400);
+          if (!parsed.success) return json({ error: 'Enter a valid provider name, type and HTTPS URLs.' }, 400);
+          const kind = parsed.data.kind || 'onramp';
+          const websiteUrl = (parsed.data.websiteUrl || '').trim() || (kind === 'exchange' ? defaultExchangeUrl(parsed.data.name) : '');
+          const template = (parsed.data.checkoutUrlTemplate || '').trim();
+          if (!safeHttps(websiteUrl)) return json({ error: 'Enter a valid HTTPS website URL.' }, 400);
+          if (kind === 'onramp' && !safeHttps(template)) return json({ error: 'Onramp providers require an HTTPS checkout URL template.' }, 400);
+          if (kind === 'exchange' && template && !safeHttps(template)) return json({ error: 'Only HTTPS provider URLs are allowed.' }, 400);
           if (!safeLogo(parsed.data.logoUrl)) return json({ error: 'Logo must be a PNG/JPG/WebP/GIF image under 45KB, or an HTTPS URL.' }, 400);
           const idValue = nanoid(12);
-          await db.prepare('INSERT INTO crypto_providers (id,name,website_url,checkout_url_template,wallet_address,network,enabled,display_mode,logo_url,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-            .bind(idValue, parsed.data.name, parsed.data.websiteUrl, parsed.data.checkoutUrlTemplate, parsed.data.walletAddress, parsed.data.network, parsed.data.enabled ? 1 : 0, parsed.data.displayMode, parsed.data.logoUrl || '', now()).run();
+          await db.prepare('INSERT INTO crypto_providers (id,name,website_url,checkout_url_template,wallet_address,network,enabled,display_mode,logo_url,kind,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+            .bind(idValue, parsed.data.name, websiteUrl, template, parsed.data.walletAddress, parsed.data.network, parsed.data.enabled ? 1 : 0, parsed.data.displayMode, parsed.data.logoUrl || '', kind, now()).run();
           const provider = await db.prepare('SELECT * FROM crypto_providers WHERE id=?').bind(idValue).first();
           return json({ provider }, 201);
         }
@@ -209,21 +232,25 @@ export default {
           if (!current) return json({ error: 'Provider not found.' }, 404);
           const body = await readJson(request);
           const parsed = z.object({
-            name: z.string().trim().min(2).max(60).optional(), websiteUrl: z.string().url().optional(),
-            checkoutUrlTemplate: z.string().url().optional(), walletAddress: z.string().trim().min(10).max(180).optional(),
+            name: z.string().trim().min(2).max(60).optional(), websiteUrl: z.string().url().optional().or(z.literal('')),
+            checkoutUrlTemplate: z.string().url().optional().or(z.literal('')), walletAddress: z.string().trim().min(10).max(180).optional(),
             network: z.string().trim().min(2).max(60).optional(), enabled: z.boolean().optional(),
-            displayMode: z.enum(['auto', 'embedded', 'browser']).optional(), logoUrl: z.string().trim().max(LOGO_MAX).optional()
+            displayMode: z.enum(['auto', 'embedded', 'browser']).optional(), logoUrl: z.string().trim().max(LOGO_MAX).optional(),
+            kind: z.enum(['onramp', 'exchange']).optional()
           }).safeParse(body);
           if (!parsed.success) return json({ error: 'Invalid provider settings.' }, 400);
           const v = parsed.data;
-          const website = v.websiteUrl || current.website_url;
-          const template = v.checkoutUrlTemplate || current.checkout_url_template;
-          if (!safeHttps(website) || !safeHttps(template)) return json({ error: 'Only HTTPS URLs are allowed.' }, 400);
+          const kind = v.kind || current.kind || 'onramp';
+          const website = (v.websiteUrl !== undefined ? v.websiteUrl : current.website_url) || (kind === 'exchange' ? defaultExchangeUrl(v.name || current.name) : '');
+          const template = v.checkoutUrlTemplate !== undefined ? v.checkoutUrlTemplate : (current.checkout_url_template || '');
+          if (!safeHttps(website)) return json({ error: 'Only HTTPS URLs are allowed.' }, 400);
+          if (kind === 'onramp' && !safeHttps(template)) return json({ error: 'Onramp providers require an HTTPS checkout URL template.' }, 400);
+          if (kind === 'exchange' && template && !safeHttps(template)) return json({ error: 'Only HTTPS URLs are allowed.' }, 400);
           if (v.logoUrl !== undefined && !safeLogo(v.logoUrl)) return json({ error: 'Logo must be a PNG/JPG/WebP/GIF image under 45KB, or an HTTPS URL.' }, 400);
           const logo = v.logoUrl === undefined ? (current.logo_url || '') : v.logoUrl;
-          await db.prepare('UPDATE crypto_providers SET name=?,website_url=?,checkout_url_template=?,wallet_address=?,network=?,enabled=?,display_mode=?,logo_url=? WHERE id=?')
+          await db.prepare('UPDATE crypto_providers SET name=?,website_url=?,checkout_url_template=?,wallet_address=?,network=?,enabled=?,display_mode=?,logo_url=?,kind=? WHERE id=?')
             .bind(v.name || current.name, website, template, v.walletAddress || current.wallet_address, v.network || current.network,
-              v.enabled === undefined ? current.enabled : (v.enabled ? 1 : 0), v.displayMode || current.display_mode, logo, m[1]).run();
+              v.enabled === undefined ? current.enabled : (v.enabled ? 1 : 0), v.displayMode || current.display_mode, logo, kind, m[1]).run();
           const provider = await db.prepare('SELECT * FROM crypto_providers WHERE id=?').bind(m[1]).first();
           return json({ provider });
         }
@@ -233,6 +260,56 @@ export default {
             db.prepare('DELETE FROM crypto_providers WHERE id=?').bind(m[1])
           ]);
           return empty(204);
+        }
+        if (method === 'GET' && path === '/api/admin/orders') {
+          const { results: orders } = await db.prepare(`SELECT o.*, u.email AS user_email FROM orders o LEFT JOIN users u ON u.id=o.user_id ORDER BY o.created_at DESC LIMIT 200`).all();
+          const { results: slips } = await db.prepare('SELECT id,order_id,provider_id,provider_name,filename,mime_type,size_bytes,status,reject_reason,uploaded_at,reviewed_at,reviewed_by FROM payment_slips ORDER BY uploaded_at DESC').all();
+          const latest = {};
+          for (const sl of slips || []) if (!latest[sl.order_id]) latest[sl.order_id] = slipMeta(sl);
+          const list = (orders || []).map(o => {
+            const sl = latest[o.id] || null;
+            return {
+              ...publicOrder({ ...o, slip_status: sl ? sl.status : '', slip_uploaded_at: sl ? sl.uploadedAt : '', slip_id: sl ? sl.id : '' }),
+              userEmail: o.user_email || '', slip: sl,
+              slipStatus: sl ? sl.status : (o.status === 'paid' ? 'confirmed' : 'none'),
+              confirmedAt: o.confirmed_at || '', rejectionReason: o.rejection_reason || ''
+            };
+          });
+          return json({ orders: list });
+        }
+        m = path.match(/^\/api\/admin\/slips\/([^/]+)$/);
+        if (m && method === 'GET') {
+          const slip = await db.prepare('SELECT * FROM payment_slips WHERE id=?').bind(m[1]).first();
+          if (!slip) return json({ error: 'Slip not found.' }, 404);
+          const { results: chunks } = await db.prepare('SELECT seq,data FROM payment_slip_chunks WHERE slip_id=? ORDER BY seq').bind(m[1]).all();
+          const base64 = (chunks || []).map(c => c.data).join('');
+          return json({ slip: { ...slipMeta(slip), dataUrl: `data:${slip.mime_type};base64,${base64}` } });
+        }
+        m = path.match(/^\/api\/admin\/orders\/([^/]+)\/confirm$/);
+        if (m && method === 'POST') {
+          const order = await db.prepare('SELECT * FROM orders WHERE id=?').bind(m[1]).first();
+          if (!order) return json({ error: 'Order not found.' }, 404);
+          const ts = now();
+          await db.batch([
+            db.prepare("UPDATE orders SET status='paid', confirmed_at=?, rejection_reason='' WHERE id=?").bind(ts, m[1]),
+            db.prepare("UPDATE payment_slips SET status='confirmed', reviewed_at=?, reviewed_by=?, reject_reason='' WHERE order_id=? AND status='uploaded'").bind(ts, auth.user.email, m[1])
+          ]);
+          const updated = await db.prepare('SELECT * FROM orders WHERE id=?').bind(m[1]).first();
+          return json({ ok: true, order: publicOrder(updated), confirmedAt: ts });
+        }
+        m = path.match(/^\/api\/admin\/orders\/([^/]+)\/reject$/);
+        if (m && method === 'POST') {
+          const body = await readJson(request);
+          const reason = String(body.reason || '').trim().slice(0, 300) || 'Payment slip rejected by admin.';
+          const order = await db.prepare('SELECT * FROM orders WHERE id=?').bind(m[1]).first();
+          if (!order) return json({ error: 'Order not found.' }, 404);
+          const ts = now();
+          await db.batch([
+            db.prepare("UPDATE orders SET status='rejected', rejection_reason=? WHERE id=?").bind(reason, m[1]),
+            db.prepare("UPDATE payment_slips SET status='rejected', reject_reason=?, reviewed_at=?, reviewed_by=? WHERE order_id=? AND status='uploaded'").bind(reason, ts, auth.user.email, m[1])
+          ]);
+          const updated = await db.prepare('SELECT * FROM orders WHERE id=?').bind(m[1]).first();
+          return json({ ok: true, order: publicOrder(updated), rejectionReason: reason });
         }
         if (method === 'GET' && path === '/api/admin/analytics') {
           const ONLINE_MS = Number(env.ANALYTICS_ONLINE_MS || 60000);
@@ -274,6 +351,49 @@ export default {
         return json({ status: order.status });
       }
 
+      // ---------- payment slips (public) ----------
+      m = path.match(/^\/api\/public\/orders\/([^/]+)\/payment-slip$/);
+      if (m && method === 'GET') {
+        const order = await db.prepare('SELECT id,status,confirmed_at,rejection_reason FROM orders WHERE id=?').bind(m[1]).first();
+        if (!order) return json({ error: 'Order not found.' }, 404);
+        const slip = await db.prepare('SELECT * FROM payment_slips WHERE order_id=? ORDER BY uploaded_at DESC LIMIT 1').bind(m[1]).first();
+        return json({ orderStatus: order.status, confirmedAt: order.confirmed_at || '', rejectionReason: order.rejection_reason || '', slip: slip ? slipMeta(slip) : null });
+      }
+      if (m && method === 'POST') {
+        const body = await readJson(request);
+        const parsed = z.object({
+          providerId: z.string().trim().max(60).optional().default(''),
+          providerName: z.string().trim().max(80).optional().default(''),
+          filename: z.string().trim().max(200).optional().default('payment-slip'),
+          mimeType: z.string().trim().max(80),
+          dataBase64: z.string().min(10)
+        }).safeParse(body);
+        if (!parsed.success) return json({ error: 'Choose a payment slip file (JPG, PNG, WebP or PDF).' }, 400);
+        const order = await db.prepare('SELECT * FROM orders WHERE id=?').bind(m[1]).first();
+        if (!order) return json({ error: 'Order not found.' }, 404);
+        if (order.status === 'paid') return json({ error: 'This order has already been confirmed.' }, 409);
+        const mime = parsed.data.mimeType.toLowerCase();
+        if (!SLIP_MIMES.includes(mime)) return json({ error: 'Payment slip must be a JPG, PNG, WebP image or PDF.' }, 400);
+        let base64 = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+        if (!/^[A-Za-z0-9+/=]+$/.test(base64)) return json({ error: 'Invalid file data.' }, 400);
+        const sizeBytes = Math.floor(base64.length * 3 / 4);
+        if (sizeBytes > SLIP_MAX_BYTES) return json({ error: 'Payment slip is too large. Maximum size is 2MB.' }, 400);
+        let provider = null;
+        if (parsed.data.providerId) provider = await db.prepare('SELECT * FROM crypto_providers WHERE id=?').bind(parsed.data.providerId).first();
+        const slipId = uuid();
+        const ts = now();
+        const stmts = [
+          db.prepare('INSERT INTO payment_slips (id,order_id,provider_id,provider_name,filename,mime_type,size_bytes,status,uploaded_at) VALUES (?,?,?,?,?,?,?,?,?)')
+            .bind(slipId, order.id, provider ? provider.id : parsed.data.providerId, provider ? provider.name : parsed.data.providerName, parsed.data.filename, mime, sizeBytes, 'uploaded', ts),
+          db.prepare("UPDATE orders SET status='slip_uploaded', rejection_reason='' WHERE id=?").bind(order.id)
+        ];
+        for (let i = 0, seq = 0; i < base64.length; i += CHUNK, seq++) {
+          stmts.push(db.prepare('INSERT INTO payment_slip_chunks (slip_id,seq,data) VALUES (?,?,?)').bind(slipId, seq, base64.slice(i, i + CHUNK)));
+        }
+        await db.batch(stmts);
+        return json({ ok: true, slip: { id: slipId, orderId: order.id, providerId: provider ? provider.id : parsed.data.providerId, providerName: provider ? provider.name : parsed.data.providerName, filename: parsed.data.filename, mimeType: mime, sizeBytes, status: 'uploaded', uploadedAt: ts }, orderStatus: 'slip_uploaded', message: 'Slip uploaded — awaiting admin confirmation.' }, 201);
+      }
+
       // ---------- analytics public ----------
       if (method === 'POST' && path === '/api/analytics/visit') {
         const body = await readJson(request);
@@ -310,7 +430,10 @@ export default {
       if (path === '/api/orders' && method === 'GET') {
         if (!auth.user) return json({ error: auth.error || 'Please sign in again.' }, 401);
         const { results } = await db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC').bind(auth.user.id).all();
-        return json({ orders: (results || []).map(publicOrder) });
+        const { results: slips } = await db.prepare('SELECT * FROM payment_slips WHERE order_id IN (SELECT id FROM orders WHERE user_id=?) ORDER BY uploaded_at DESC').bind(auth.user.id).all();
+        const latest = {};
+        for (const sl of slips || []) if (!latest[sl.order_id]) latest[sl.order_id] = sl;
+        return json({ orders: (results || []).map(o => { const sl = latest[o.id]; return publicOrder({ ...o, slip_status: sl ? sl.status : '', slip_uploaded_at: sl ? sl.uploaded_at : '', slip_id: sl ? sl.id : '' }); }) });
       }
       if (path === '/api/orders' && method === 'POST') {
         if (!auth.user) return json({ error: auth.error || 'Please sign in again.' }, 401);
@@ -334,7 +457,9 @@ export default {
       if (m && method === 'GET') {
         const order = await db.prepare('SELECT o.*,u.email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id=?').bind(m[1]).first();
         if (!order) return json({ error: 'Order not found.' }, 404);
-        return json({ order: publicOrder(order), customerEmail: order.email });
+        const slip = await db.prepare('SELECT * FROM payment_slips WHERE order_id=? ORDER BY uploaded_at DESC LIMIT 1').bind(m[1]).first();
+        const enriched = { ...order, slip_status: slip ? slip.status : '', slip_uploaded_at: slip ? slip.uploaded_at : '', slip_id: slip ? slip.id : '' };
+        return json({ order: publicOrder(enriched), slip: slip ? slipMeta(slip) : null, customerEmail: order.email });
       }
 
       return json({ error: 'Not found.' }, 404);

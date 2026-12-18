@@ -1,0 +1,4 @@
+/*
+  Permissions-Policy: camera=(self "https://ramp.alchemypay.org" "https://www.bybit.com" "https://www.bitget.com" "https://www.binance.com"), microphone=(self "https://ramp.alchemypay.org" "https://www.bybit.com" "https://www.bitget.com" "https://www.binance.com"), clipboard-write=(self), clipboard-read=(self), notifications=(self), payment=(self "https://ramp.alchemypay.org" "https://www.bybit.com" "https://www.bitget.com" "https://www.binance.com")
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
