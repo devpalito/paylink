@@ -31,6 +31,7 @@ function auth(req, res, next) {
 const money = amount => Number(amount);
 const publicOrder = o => ({ id:o.id, description:o.description, amountKobo:o.amount_kobo, currency:o.currency, status:o.status, createdAt:o.created_at });
 
+app.get('/', (_,res) => res.json({ ok:true, service:'PayLink API', health:'/api/health' }));
 app.get('/api/health', (_,res) => res.json({ ok:true, service:'PayLink API' }));
 
 app.post('/api/auth/register', authLimit, async (req,res) => {
@@ -99,7 +100,10 @@ app.patch('/api/admin/crypto-providers/:id', auth, adminOnly, (req,res) => {
   res.json({provider:db.prepare('SELECT * FROM crypto_providers WHERE id=?').get(req.params.id)});
 });
 app.delete('/api/admin/crypto-providers/:id', auth, adminOnly, (req,res) => {
-  db.prepare('DELETE FROM crypto_providers WHERE id=?').run(req.params.id);
+  db.transaction(() => {
+    db.prepare('DELETE FROM crypto_checkouts WHERE provider_id=?').run(req.params.id);
+    db.prepare('DELETE FROM crypto_providers WHERE id=?').run(req.params.id);
+  })();
   res.sendStatus(204);
 });
 app.post('/api/public/orders/:id/crypto/:providerId/checkout', async (req,res) => {
