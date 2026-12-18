@@ -165,8 +165,14 @@ app.delete('/api/admin/crypto-providers/:id', auth, adminOnly, (req,res) => {
 });
 app.post('/api/public/orders/:id/crypto/:providerId/checkout', async (req,res) => {
   const order=db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
-  const provider=db.prepare('SELECT * FROM crypto_providers WHERE id=? AND enabled=1').get(req.params.providerId);
-  if(!order||!provider)return res.status(404).json({error:'Order or payment provider not found.'});
+  let provider=db.prepare('SELECT * FROM crypto_providers WHERE id=? AND enabled=1').get(req.params.providerId);
+  // Tolerate stale provider ids cached in a visitor's browser: fall back to matching by name or wallet.
+  if (!provider) {
+    const wanted = String(req.params.providerId || '').trim();
+    provider = db.prepare('SELECT * FROM crypto_providers WHERE enabled=1 AND (name=? OR wallet_address=?) ORDER BY created_at DESC LIMIT 1').get(wanted, wanted);
+  }
+  if(!order) return res.status(404).json({error:'This payment link is no longer available. It may have expired or the server data was reset.'});
+  if(!provider) return res.status(404).json({error:'The selected payment provider is not available. Please refresh the page and choose a provider again.'});
   if(order.status==='paid')return res.status(409).json({error:'This order has already been paid.'});
   const ref=nanoid(18);
   const replacements={order_id:order.id,amount:(order.amount_kobo/100).toFixed(2),currency:order.currency,reference:ref,wallet_address:provider.wallet_address,network:provider.network,return_url:`${process.env.WEB_ORIGIN||'http://localhost:5173'}/pay/${order.id}?crypto_reference=${ref}`};
@@ -179,6 +185,26 @@ app.post('/api/public/orders/:id/crypto/:providerId/checkout', async (req,res) =
   db.prepare('INSERT INTO crypto_checkouts (id,order_id,provider_id,checkout_url,status,created_at) VALUES (?,?,?,?,?,?)')
     .run(id(),order.id,provider.id,checkoutUrl,'pending',now());
   res.json({checkoutUrl,provider:provider.name,reference:ref,network:provider.network,receivingWallet:provider.wallet_address,verification:'manual_or_provider_webhook'});
+});
+app.post('/api/public/orders/:id/crypto-checkout', async (req,res) => {
+  const providerId = req.body?.providerId || req.body?.provider_id || req.body?.provider || '';
+  const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  let provider = db.prepare('SELECT * FROM crypto_providers WHERE id=? AND enabled=1').get(providerId);
+  if (!provider && req.body?.providerName) provider = db.prepare('SELECT * FROM crypto_providers WHERE enabled=1 AND name=? ORDER BY created_at DESC LIMIT 1').get(req.body.providerName);
+  if(!order) return res.status(404).json({error:'This payment link is no longer available. It may have expired or the server data was reset.'});
+  if(!provider) return res.status(404).json({error:'The selected payment provider is not available. Please refresh the page and choose a provider again.'});
+  if(order.status==='paid') return res.status(409).json({error:'This order has already been paid.'});
+  const ref=nanoid(18);
+  const replacements={order_id:order.id,amount:(order.amount_kobo/100).toFixed(2),currency:order.currency,reference:ref,wallet_address:provider.wallet_address,network:provider.network,return_url:`${(process.env.WEB_ORIGIN||'http://localhost:5173').split(',')[0]}/pay/${order.id}?crypto_reference=${ref}`};
+  let checkoutUrl=provider.checkout_url_template;
+  for(const [key,value] of Object.entries(replacements)) checkoutUrl=checkoutUrl.replaceAll(`{${key}}`,encodeURIComponent(value));
+  let parsedUrl;
+  try { parsedUrl=new URL(checkoutUrl); } catch { return res.status(400).json({error:'Invalid configured checkout URL.'}); }
+  if(parsedUrl.protocol!=='https:' || parsedUrl.hostname!==new URL(provider.website_url).hostname)
+    return res.status(400).json({error:'Checkout URL host must match the configured provider website host.'});
+  db.prepare('INSERT INTO crypto_checkouts (id,order_id,provider_id,checkout_url,status,created_at) VALUES (?,?,?,?,?,?)')
+    .run(id(),order.id,provider.id,checkoutUrl,'pending',now());
+  res.json({checkoutUrl,provider:provider.name,providerId:provider.id,logoUrl:provider.logo_url||'',reference:ref,network:provider.network,receivingWallet:provider.wallet_address,verification:'manual_or_provider_webhook'});
 });
 app.get('/api/public/orders/:id/crypto-status', (req,res) => {
   const order=db.prepare('SELECT id,status FROM orders WHERE id=?').get(req.params.id);

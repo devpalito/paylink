@@ -3,11 +3,14 @@ import { ArrowUpRight, ArrowLeft, Wallet, Link2, Plus, ShieldCheck, Clock3, Chec
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 const FALLBACK_CURRENCIES = ['NGN','USD','GHS','KES','ZAR','EUR','GBP','CAD','AUD','JPY','XOF','EGP','INR','AED','TRY','CNY'];
+const CURRENCY_SYMBOLS = { NGN:'₦', USD:'$', ZAR:'R', GHS:'GH₵', KES:'KSh', EUR:'€', GBP:'£', CAD:'C$', AUD:'A$', JPY:'¥', XOF:'CFA', EGP:'E£', INR:'₹', AED:'AED ', TRY:'₺', CNY:'¥' };
 const money = (kobo, currency='NGN') => {
   const code = (currency || 'NGN').toUpperCase();
   const value = (kobo || 0) / 100;
-  try { return new Intl.NumberFormat('en-NG',{style:'currency',currency:code,maximumFractionDigits:2}).format(value); }
-  catch { return `${code} ${value.toFixed(2)}`; }
+  const num = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value);
+  if (CURRENCY_SYMBOLS[code]) return `${CURRENCY_SYMBOLS[code]}${num}`;
+  try { return new Intl.NumberFormat('en-US',{style:'currency',currency:code,maximumFractionDigits:2}).format(value); }
+  catch { return `${code} ${num}`; }
 };
 const date = value => new Date(value).toLocaleDateString('en-NG',{day:'numeric',month:'short',year:'numeric'});
 const appUrl = import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin;
@@ -221,12 +224,32 @@ export default function App(){
     if(!providerId){setError('Select a payment provider first.');return;}
     setBusy(true);setError('');
     try{
-      const r=await fetch(`${API}/api/public/orders/${order.id}/crypto/${providerId}/checkout`,{method:'POST'});
-      const d=await r.json();if(!r.ok)throw new Error(d.error||'Unable to open crypto checkout.');
       const prov=cryptoProviders.find(p=>p.id===providerId);
-      const wallet=d.receivingWallet||prov?.wallet_address||'';
-      const network=d.network||prov?.network||'';
-      window.location.assign(`/checkout/${order.id}?provider=${encodeURIComponent(d.provider)}&url=${encodeURIComponent(d.checkoutUrl)}&ref=${encodeURIComponent(d.reference)}&wallet=${encodeURIComponent(wallet)}&network=${encodeURIComponent(network)}`);
+      // Refresh provider list first in case ids changed since the page loaded.
+      let fresh=null;
+      try{
+        const pl=await fetch(`${API}/api/crypto-providers`).then(r=>r.json());
+        fresh=pl.providers||[];
+        setCryptoProviders(fresh);
+      }catch{}
+      let useId=providerId;
+      let current=fresh?.find(p=>p.id===providerId) || prov;
+      if(fresh && !fresh.some(p=>p.id===providerId) && prov){
+        const match=fresh.find(p=>p.name===prov.name || (p.wallet_address && p.wallet_address===prov.wallet_address));
+        if(match){ useId=match.id; current=match; }
+      }
+      let r=await fetch(`${API}/api/public/orders/${order.id}/crypto/${encodeURIComponent(useId)}/checkout`,{method:'POST'});
+      let d=await r.json().catch(()=>({}));
+      if(!r.ok && r.status===404 && current){
+        // Retry via body route with provider name so stale ids still resolve.
+        r=await fetch(`${API}/api/public/orders/${order.id}/crypto-checkout`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({providerId:useId,providerName:current.name})});
+        d=await r.json().catch(()=>({}));
+      }
+      if(!r.ok) throw new Error(d.error||'Unable to open crypto checkout.');
+      const wallet=d.receivingWallet||current?.wallet_address||'';
+      const network=d.network||current?.network||'';
+      const logo=d.logoUrl||current?.logo_url||'';
+      window.location.assign(`/checkout/${order.id}?provider=${encodeURIComponent(d.provider)}&url=${encodeURIComponent(d.checkoutUrl)}&ref=${encodeURIComponent(d.reference)}&wallet=${encodeURIComponent(wallet)}&network=${encodeURIComponent(network)}&logo=${encodeURIComponent(logo)}`);
     }catch(e){setError(e.message);setBusy(false)}
   }
   async function openPublicOrder(id){
@@ -260,26 +283,38 @@ export default function App(){
     const providerName=params.get('provider')||'Crypto provider';
     const wallet=params.get('wallet')||'';
     const network=params.get('network')||'';
+    const logo=params.get('logo')||'';
+    const ref=params.get('ref')||'';
     return <div className="checkoutShell">
-      <header className="checkoutBar">
-        <button className="backBtn" onClick={()=>window.location.assign(`/pay/${checkoutMatch[1]}`)}>← Back to order</button>
-        <b>PAYCOM · {providerName} checkout</b>
-        <span className="secureTag"><ShieldCheck size={14}/> Secure provider page</span>
-      </header>
+      <div className="inAppTabBar">
+        <Brand/>
+        <div className="inAppTabs">
+          <button className="inAppTab" onClick={()=>window.location.assign(`/pay/${checkoutMatch[1]}`)}><ArrowLeft size={14}/> Payment link</button>
+          <span className="inAppTab active"><ShieldCheck size={14}/> {providerName} checkout</span>
+        </div>
+        <div className="inAppActions">
+          {url&&url.startsWith('https://')&&<a className="openBrowserBtn" href={url} target="_blank" rel="noopener noreferrer">Open in browser ↗</a>}
+        </div>
+      </div>
+      {wallet&&<div className="walletPin">
+        <div className="walletPinLeft">
+          <ProviderLogo src={logo} name={providerName} size="lg"/>
+          <div className="walletPinInfo">
+            <div className="walletPinHead"><b>RECEIVING WALLET · {providerName}</b>{network&&<span className="networkBadge">{network}</span>}</div>
+            <code className="walletPinAddr">{wallet}</code>
+            <span className="walletPinHint">Send the crypto payment to this admin-configured address on {network||'the stated network'}. Verify the network before sending.</span>
+          </div>
+        </div>
+        <CopyButton text={wallet} label="Copy address" copiedKey={copiedKey} setCopiedKey={setCopiedKey} id="checkout-wallet"/>
+      </div>}
       <div className="checkoutFrameWrap">
         {url&&url.startsWith('https://')
           ?<iframe className="checkoutFrame" title={`${providerName} checkout`} src={url} referrerPolicy="no-referrer" allow="payment *; clipboard-read; clipboard-write; camera; microphone" sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"/>
           :<div className="alert error">The configured checkout URL is invalid.</div>}
       </div>
-      {wallet&&<div className="checkoutWallet">
-        <div className="cwInfo">
-          <b>RECEIVING WALLET {network?`· ${network}`:''}</b>
-          <code>{wallet}</code>
-          <span>Admin-configured address for {providerName}. Verify the network before sending funds.</span>
-        </div>
-        <CopyButton text={wallet} label="Copy address" copiedKey={copiedKey} setCopiedKey={setCopiedKey} id="checkout-wallet"/>
-      </div>}
-      <div className="checkoutFooter">Checkout is provided by {providerName}. Do not close this tab until the provider finishes.</div>
+      <div className="checkoutFooter">
+        <span>{providerName} checkout runs inside PAYCOM{ref?` · Ref ${ref}`:''}. If the provider page does not load below, use “Open in browser”.</span>
+      </div>
     </div>;
   }
 

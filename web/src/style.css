@@ -255,3 +255,35 @@
   .pillNav .navBtn svg{width:19px;height:19px}
   .navLabel{display:none}
 }
+
+/* Internal-tab checkout shell */
+.inAppTabBar{flex-shrink:0;background:rgba(12,14,40,.94);border-bottom:1px solid #ffffff16;display:flex;align-items:center;gap:14px;padding:10px 18px;flex-wrap:wrap}
+.inAppTabBar .brand{font-size:18px}
+.inAppTabBar .brandMark{width:30px;height:30px;border-radius:9px}
+.inAppTabs{display:flex;align-items:center;gap:6px;background:#ffffff0f;border:1px solid #ffffff14;border-radius:999px;padding:4px;flex:1;min-width:220px}
+.inAppTab{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:#b9bce6;border-radius:999px;padding:8px 13px;font-size:11px;font-weight:600;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inAppTab:hover{background:#ffffff12;color:#fff}
+.inAppTab.active{background:linear-gradient(135deg,var(--indigo),var(--periwinkle));color:#fff;box-shadow:0 6px 16px #5b5bf044}
+.inAppActions{display:flex;align-items:center;gap:8px}
+.openBrowserBtn{display:inline-flex;align-items:center;gap:5px;background:#ffffff14;border:1px solid #ffffff24;color:#fff;border-radius:999px;padding:8px 13px;font-size:11px;font-weight:700;text-decoration:none;white-space:nowrap}
+.openBrowserBtn:hover{background:#ffffff22}
+.walletPin{flex-shrink:0;background:linear-gradient(135deg,#eef0ff 0%,#f7f8ff 100%);border-bottom:2px solid var(--periwinkle);padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.walletPinLeft{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+.walletPinInfo{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.walletPinHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.walletPinHead b{font-size:11px;letter-spacing:.5px;color:var(--indigo-deep)}
+.networkBadge{background:linear-gradient(135deg,var(--indigo),var(--periwinkle));color:#fff;border-radius:999px;padding:3px 9px;font-size:9px;font-weight:700;letter-spacing:.3px}
+.walletPinAddr{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:600;color:var(--ink);word-break:break-all;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 11px;display:block}
+.walletPinHint{font-size:10px;color:var(--muted)}
+.walletPin .copyBtn{margin-top:0;width:auto;min-width:140px;padding:0 16px;height:42px;flex-shrink:0}
+.checkoutFooter span{padding:0 10px;text-align:center}
+@media(max-width:680px){
+  .inAppTabBar{padding:8px 10px;gap:8px}
+  .inAppTabBar .brand{font-size:15px}
+  .inAppTabs{order:3;flex-basis:100%;min-width:0}
+  .inAppActions{margin-left:auto}
+  .walletPin{padding:10px 12px;gap:10px}
+  .walletPinLeft{align-items:flex-start}
+  .walletPin .copyBtn{width:100%;min-width:0}
+  .walletPinAddr{font-size:11px}
+}
