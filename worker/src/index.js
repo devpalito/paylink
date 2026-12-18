@@ -121,18 +121,7 @@ export default {
 
       // ---------- auth ----------
       if (method === 'POST' && path === '/api/auth/register') {
-        if (rateLimited(`reg:${request.headers.get('CF-Connecting-IP') || 'x'}`, 30, 15 * 60_000)) return json({ error: 'Too many attempts. Please try again later.' }, 429);
-        const body = await readJson(request);
-        const parsed = z.object({ email: z.string().email().max(180), password: z.string().min(10).max(100) }).safeParse(body);
-        if (!parsed.success) return json({ error: 'Enter a valid email and a password of at least 10 characters.' }, 400);
-        const email = parsed.data.email.toLowerCase();
-        const existing = await db.prepare('SELECT id FROM users WHERE email=?').bind(email).first();
-        if (existing) return json({ error: 'An account with this email already exists.' }, 409);
-        const user = { id: uuid(), email };
-        await db.prepare('INSERT INTO users (id,email,password_hash,created_at) VALUES (?,?,?,?)')
-          .bind(user.id, email, await bcrypt.hash(parsed.data.password, 10), now()).run();
-        const isAdmin = isAdminEmail(email, env);
-        return json({ token: await signToken({ sub: user.id, email }, env.JWT_SECRET), user: { ...user, isAdmin } }, 201);
+        return json({ error: 'PAYCOM workspace is for administrators only. Public sign-up is disabled.' }, 403);
       }
       if (method === 'POST' && path === '/api/auth/login') {
         if (rateLimited(`login:${request.headers.get('CF-Connecting-IP') || 'x'}`, 40, 15 * 60_000)) return json({ error: 'Too many attempts. Please try again later.' }, 429);
@@ -142,6 +131,7 @@ export default {
         const row = await db.prepare('SELECT * FROM users WHERE email=?').bind(parsed.data.email.toLowerCase()).first();
         if (!row || !(await bcrypt.compare(parsed.data.password, row.password_hash))) return json({ error: 'Incorrect email or password.' }, 401);
         const isAdmin = isAdminEmail(row.email, env);
+        if (!isAdmin) return json({ error: 'PAYCOM workspace is for administrators only.' }, 403);
         return json({ token: await signToken({ sub: row.id, email: row.email }, env.JWT_SECRET), user: { id: row.id, email: row.email, isAdmin } });
       }
       if (method === 'POST' && path === '/api/auth/reset-password') {
@@ -152,6 +142,7 @@ export default {
         const email = parsed.data.email.toLowerCase();
         const user = await db.prepare('SELECT id FROM users WHERE email=?').bind(email).first();
         if (!user) return json({ error: 'No account exists for that email address.' }, 404);
+        if (!isAdminEmail(email, env)) return json({ error: 'PAYCOM workspace is for administrators only.' }, 403);
         await db.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(await bcrypt.hash(parsed.data.newPassword, 10), user.id).run();
         return json({ ok: true, message: 'Password changed. You can sign in with your new password.' });
       }
@@ -159,10 +150,12 @@ export default {
       const auth = await authenticate(request, env, db);
       if (path === '/api/me' && method === 'GET') {
         if (!auth.user) return json({ error: auth.error || 'Please sign in again.' }, 401);
+        if (!auth.isAdmin) return json({ error: 'PAYCOM workspace is for administrators only.' }, 403);
         return json({ user: { ...auth.user, isAdmin: auth.isAdmin } });
       }
       if (method === 'POST' && path === '/api/auth/change-password') {
         if (!auth.user) return json({ error: auth.error || 'Please sign in again.' }, 401);
+        if (!auth.isAdmin) return json({ error: 'PAYCOM workspace is for administrators only.' }, 403);
         const body = await readJson(request);
         const parsed = z.object({ currentPassword: z.string().min(1).max(100), newPassword: z.string().min(10).max(100) }).safeParse(body);
         if (!parsed.success) return json({ error: 'New password must be between 10 and 100 characters.' }, 400);
@@ -429,6 +422,7 @@ export default {
       // ---------- orders ----------
       if (path === '/api/orders' && method === 'GET') {
         if (!auth.user) return json({ error: auth.error || 'Please sign in again.' }, 401);
+        if (!auth.isAdmin) return json({ error: 'PAYCOM workspace is for administrators only.' }, 403);
         const { results } = await db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC').bind(auth.user.id).all();
         const { results: slips } = await db.prepare('SELECT * FROM payment_slips WHERE order_id IN (SELECT id FROM orders WHERE user_id=?) ORDER BY uploaded_at DESC').bind(auth.user.id).all();
         const latest = {};
@@ -437,6 +431,7 @@ export default {
       }
       if (path === '/api/orders' && method === 'POST') {
         if (!auth.user) return json({ error: auth.error || 'Please sign in again.' }, 401);
+        if (!auth.isAdmin) return json({ error: 'PAYCOM workspace is for administrators only.' }, 403);
         const body = await readJson(request);
         const currency = String(body.currency || (body.amountNaira !== undefined && body.amount === undefined ? 'NGN' : (env.DEFAULT_CURRENCY || 'NGN'))).trim().toUpperCase();
         if (!/^[A-Z]{3}$/.test(currency)) return json({ error: 'Enter a valid 3-letter currency code.' }, 400);

@@ -133,6 +133,7 @@ export default function App(){
   const [notice,setNotice] = useState('');
   const [error,setError] = useState('');
   const [selected,setSelected] = useState(null);
+  const [selectedError, setSelectedError] = useState('');
   const [mobileMenu,setMobileMenu] = useState(false);
   const [cryptoProviders,setCryptoProviders] = useState([]);
   const [adminProviders,setAdminProviders] = useState([]);
@@ -181,10 +182,10 @@ export default function App(){
   const request = async (path, options={}) => {
     const response = await fetch(`${API}${path}`,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{ }),...(options.headers||{})}});
     const data = await response.json().catch(()=>({}));
-    if(!response.ok) throw new Error(data.error||'Request failed');
+    if(!response.ok){ const err=new Error(data.error||'Request failed'); err.status=response.status; throw err; }
     return data;
   };
-  const refresh = async () => { if(!token)return; try { const [me,list,cp]=await Promise.all([request('/api/me'),request('/api/orders'),fetch(`${API}/api/crypto-providers`).then(r=>r.json())]);setUser(me.user);setOrders(list.orders);setCryptoProviders(cp.providers||[]); } catch(e){setError(e.message); if(e.message.includes('sign in'))logout();} };
+  const refresh = async () => { if(!token)return; try { const [me,list,cp]=await Promise.all([request('/api/me'),request('/api/orders'),fetch(`${API}/api/crypto-providers`).then(r=>r.json())]); if(!me.user?.isAdmin){ logout(); setError('PAYCOM workspace is for administrators only.'); return; } setUser(me.user);setOrders(list.orders);setCryptoProviders(cp.providers||[]); } catch(e){ if(e.status===401||e.status===403||/sign in|administrators only|Unauthorized/i.test(e.message)){ logout(); setError(e.message||'PAYCOM workspace is for administrators only.'); } else setError(e.message); } };
   useEffect(()=>{refresh()},[token]);
   useEffect(()=>{
     if(!token || !isAdmin){ setAnalytics(null); setAnalyticsDenied(false); return; }
@@ -251,7 +252,12 @@ export default function App(){
   }
   function logout(){localStorage.removeItem('paylink_token');setToken('');setUser(null);setOrders([]);}
   async function authenticate(e){
-    e.preventDefault();setBusy(true);setError('');try{const data=await request(`/api/auth/${authMode==='login'?'login':'register'}`,{method:'POST',body:JSON.stringify({email,password})});localStorage.setItem('paylink_token',data.token);setToken(data.token);setUser(data.user||null);setPassword('');}catch(e){setError(e.message)}finally{setBusy(false)}
+    e.preventDefault();setBusy(true);setError('');
+    try{
+      const data=await request('/api/auth/login',{method:'POST',body:JSON.stringify({email,password})});
+      if(!data.user?.isAdmin){ setError('PAYCOM workspace is for administrators only.'); return; }
+      localStorage.setItem('paylink_token',data.token);setToken(data.token);setUser(data.user||null);setPassword('');
+    }catch(e){ setError(e.message); } finally { setBusy(false); }
   }
   const orderCurrency = currency==='__custom' ? customCurrency.trim().toUpperCase() : currency;
   async function createOrder(e){
@@ -324,7 +330,8 @@ export default function App(){
     }catch(e){setError(e.message);setBusy(false)}
   }
   async function openPublicOrder(id){
-    try{const r=await fetch(`${API}/api/orders/${id}`);const d=await r.json();if(!r.ok)throw new Error(d.error);setSelected(d.order);setSlip(d.slip||null);}catch(e){setError(e.message)}
+    setSelectedError('');
+    try{const r=await fetch(`${API}/api/orders/${id}`);const d=await r.json();if(!r.ok)throw new Error(d.error);setSelected(d.order);setSlip(d.slip||null);}catch(e){setSelectedError(e.message)}
     try{
       const stored=localStorage.getItem(`paycom_exchange_${id}`);
       if(stored) setExchangeFlow(JSON.parse(stored));
@@ -438,6 +445,19 @@ export default function App(){
       </div>
       <div className="checkoutFooter">
         <span>{providerName} checkout runs inside PAYCOM{ref?` · Ref ${ref}`:''}. If the provider page does not load below, use “Open in browser”.</span>
+      </div>
+    </div>;
+  }
+
+  if(routeOrderId && !selected){
+    return <div className="publicPage standalonePay">
+      <Brand/>
+      <div className="publicCard">
+        <div className="successIcon"><CreditCard/></div>
+        <div className="eyebrow">PAYCOM PAYMENT LINK</div>
+        {selectedError
+          ? <><h1>Payment link unavailable</h1><p className="muted">{selectedError}</p></>
+          : <><h1>Loading payment link…</h1><p className="muted">Preparing your secure payment page.</p></>}
       </div>
     </div>;
   }
@@ -566,23 +586,22 @@ export default function App(){
     </form>
     {resetError&&<div className="alert error">{resetError}</div>}
     <p className="switch"><button type="button" onClick={()=>{setAuthScreen('auth');setResetError('')}}>← Back to sign in</button></p>
-    <div className="secure"><ShieldCheck size={15}/> No email service is connected; reset completes directly on this screen.</div>
+    <div className="secure"><ShieldCheck size={15}/> Administrator password reset. No email service is connected; reset completes directly on this screen.</div>
   </div></div>;
 
   if(!token) return <div className="authShell"><div className="authCard"><Brand/>
-    <div className="eyebrow">PAYMENTS, MADE SIMPLE</div>
-    <h1>{authMode==='login'?'Welcome back':'Create your PAYCOM account'}</h1>
-    <p className="muted">Create payment requests and share secure checkout links with customers.</p>
+    <div className="eyebrow">ADMINISTRATOR ACCESS</div>
+    <h1>Administrator sign in</h1>
+    <p className="muted">The PAYCOM workspace is for administrators only. Payment links are public and never require a login.</p>
     <form onSubmit={authenticate} className="stack">
-      <label>Email address<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label>
+      <label>Admin email address<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@example.com"/></label>
       <label>Password<input type="password" minLength="10" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 10 characters"/></label>
-      <button className="primary full" disabled={busy}>{busy?'Please wait…':authMode==='login'?'Sign in':'Create account'}</button>
+      <button className="primary full" disabled={busy}>{busy?'Please wait…':'Sign in'}</button>
     </form>
     {error&&<div className="alert error">{error}</div>}
     {resetNotice&&<div className="alert success">{resetNotice}</div>}
-    {authMode==='login'&&<p className="switch" style={{marginTop:14,marginBottom:0}}><button type="button" onClick={()=>{setAuthScreen('forgot');setError('');setResetNotice('')}}>Forgot password?</button></p>}
-    <p className="switch">{authMode==='login'?"New to PAYCOM?":"Already have an account?"} <button onClick={()=>setAuthMode(authMode==='login'?'register':'login')}>{authMode==='login'?'Create an account':'Sign in'}</button></p>
-    <div className="secure"><ShieldCheck size={15}/> Your payment credentials are handled securely.</div>
+    <p className="switch" style={{marginTop:14,marginBottom:0}}><button type="button" onClick={()=>{setAuthScreen('forgot');setError('');setResetNotice('')}}>Forgot password?</button></p>
+    <div className="secure"><ShieldCheck size={15}/> Public sign-up is disabled. Only the administrator account can sign in.</div>
   </div></div>;
 
   const adminOrdersPanel = (
